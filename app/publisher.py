@@ -1,0 +1,729 @@
+"""Phase 4 - Publisher: đăng 1 Reel qua Graph API chính thức (Luồng 3, FR-13/14/15, FR-23..26, FR-28/29).
+
+Một luồng nền duy nhất -> 1 Reel tại 1 thời điểm. Mỗi bước ghi checkpoint vào SQLite trước khi làm
+bước rủi ro tiếp theo, nên tắt app / mất mạng giữa chừng không làm đăng trùng:
+
+  NEW -> DOWNLOADED -> STARTED(video_id) -> UPLOADED -> FINISH_SENT -> FINISHED -> HISTORY_SAVED -> DONE
+
+- Trước FINISH_SENT: Reel chưa thể lên Page -> thử lại an toàn từ đầu.
+- Từ FINISH_SENT trở đi: Reel có thể đã lên -> KHÔNG đăng lại, chỉ đối chiếu video với Meta (FR-24);
+  không chắc chắn thì chuyển NEEDS_CHECK (kiểm tra tay).
+- Khóa chống trùng = ID file Drive của clip, kiểm tra khi tạo bài và ngay trước khi đăng (FR-14).
+
+Lịch đăng cả ngày cho 15 Page (Scheduler, jitter giữa các Page) là Phase 5. Phase 4 tạo bài từ hàng chờ
+và đăng ngay (bài test), vẫn giữ giãn cách 10-25 phút giữa 2 Reel thật.
+"""
+from __future__ import annotations
+
+import random
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable
+
+from . import config as cfg
+from . import caption as caption_mod
+from . import db
+from . import meta_client as meta
+from . import rclone_client
+from .logs import log
+
+# ---- trạng thái bài (mục 8) ----
+QUEUED = "QUEUED"
+POSTING = "POSTING"
+RETRY_WAIT = "RETRY_WAIT"
+PIN_PENDING = "PIN_PENDING"        # (cũ, trước 08/12/2026) chờ ghim tay - bài mới không còn trạng thái này
+# Reel + comment link đã đăng, tool đã kiểm qua Graph API: comment link là comment cấp 1 ĐẦU TIÊN của Reel.
+# Graph API không có lệnh ghim (is_pinned chỉ đọc) -> đây KHÔNG phải ghim thật, chỉ là "đứng đầu, đã kiểm".
+PIN_AUTO_DONE = "PIN_AUTO_DONE"
+PIN_AUTO_FIRST = "AUTO_FIRST"            # pin_status: comment link là comment đầu tiên
+PIN_AUTO_NOT_FIRST = "AUTO_NOT_FIRST"    # pin_status: đã có comment khác đứng trước (không cần làm gì thêm)
+PIN_AUTO_UNCHECKED = "AUTO_UNCHECKED"    # pin_status: Meta chưa trả được kết quả kiểm (không cần làm gì thêm)
+CART_PENDING = "CART_PENDING"      # (cũ) chờ gắn giỏ tay - từ 08/12/2026 thay bằng dòng "Link mua giảm 20%" ở caption + comment, bài mới không còn bước này
+CART_DONE = "CART_DONE"
+POSTED = "POSTED"                  # Reel + comment link đã đăng (comment không đứng đầu / chưa kiểm được)
+COMMENT_FAILED = "COMMENT_FAILED"  # Reel đã lên, comment link lỗi
+FAILED = "FAILED"
+NEEDS_CHECK = "NEEDS_CHECK"        # không chắc Reel đã lên hay chưa -> kiểm tra tay, không đăng lại
+HELD = "HELD"                      # clip/link không còn hợp lệ lúc đăng
+SKIPPED = "SKIPPED"                # clip đã đăng trước đó (SKIP_ALREADY_POSTED)
+SIMULATED = "SIMULATED"            # DRY_RUN: "Đã mô phỏng"
+CANCELLED = "CANCELLED"
+
+STATUS_LABEL = {
+    QUEUED: "Sẵn sàng", POSTING: "Đang đăng", RETRY_WAIT: "Chờ thử lại", PIN_PENDING: "Đã đăng",
+    PIN_AUTO_DONE: "Đã đăng - comment link đứng đầu (đã kiểm)", POSTED: "Đã đăng", COMMENT_FAILED: "Đã đăng - comment lỗi", FAILED: "Lỗi", NEEDS_CHECK: "Cần kiểm tra tay",
+    HELD: "Bị giữ", SKIPPED: "Bỏ qua - đã đăng trước đó", SIMULATED: "Đã mô phỏng (DRY_RUN)", CANCELLED: "Đã hủy",
+}
+DUE_STATES = (QUEUED, RETRY_WAIT)
+# Clip đang có bài ở các trạng thái này thì không tạo bài mới cho clip đó.
+ACTIVE_STATES = (QUEUED, POSTING, RETRY_WAIT, PIN_AUTO_DONE, PIN_PENDING, POSTED, COMMENT_FAILED, NEEDS_CHECK)
+POSTED_STATES = (PIN_AUTO_DONE, PIN_PENDING, POSTED, COMMENT_FAILED)
+
+AFTER_FINISH = ("FINISH_SENT", "FINISHED")
+AI_NEEDS_MANUAL = "NEEDS_MANUAL_AI_LABEL"
+AI_CONFIRMED = "CONFIRMED"
+
+TMP_DIR = cfg.ROOT / "tmp"
+
+# Điểm thay thế được trong test (không gọi mạng thật).
+_sleep: Callable[[float], None] = time.sleep
+_now: Callable[[], datetime] = lambda: datetime.now(db.VN_TZ)
+
+
+def _fmt(t: datetime) -> str:
+    return t.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _parse(s: str) -> datetime:
+    return datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=db.VN_TZ)
+
+
+class Stopped(Exception):
+    pass
+
+
+# ---------------- RetryPolicy (FR-23) ----------------
+def retry_delay_sec(attempt: int, s: dict[str, Any]) -> int:
+    """attempt = lần thử lại thứ mấy (1..3) -> 1 / 5 / 15 phút + jitter 0-60 giây."""
+    delays = list(s.get("retry_delays_min") or [1, 5, 15])
+    base = delays[min(attempt, len(delays)) - 1] * 60
+    return base + random.randint(0, int(s.get("retry_jitter_sec", 60)))
+
+
+# ---------------- trạng thái từng Page (FR-25, FR-26) ----------------
+def page_paused_until(folder: str) -> str | None:
+    until = db.get_state(f"page_pause:{folder}")
+    return until if until and until > _fmt(_now()) else None
+
+
+def pause_page(folder: str, minutes: int, reason: str) -> str:
+    until = _fmt(_now() + timedelta(minutes=minutes))
+    db.set_state(f"page_pause:{folder}", until)
+    log.warning("PAGE_PAUSED page=%s until=%s reason=%s", folder, until, reason)
+    return until
+
+
+def page_token_problem(folder: str) -> str | None:
+    return db.get_state(f"page_token_bad:{folder}") or None
+
+
+def set_page_token_problem(folder: str, message: str | None) -> None:
+    db.set_state(f"page_token_bad:{folder}", message or "")
+    if message:
+        log.warning("PAGE_TOKEN_STOPPED page=%s", folder)
+
+
+def is_stopped() -> bool:
+    return db.get_state("publisher_stopped", "false") == "true"
+
+
+def set_stopped(stopped: bool) -> None:
+    db.set_state("publisher_stopped", "true" if stopped else "false")
+    log.warning("EMERGENCY_STOP %s", "ON" if stopped else "OFF")
+    publisher.wake()
+
+
+# ---------------- tạo bài (enqueue) ----------------
+def enqueue(page: dict[str, Any], row: dict[str, Any], *, run_at: datetime | None = None) -> dict[str, Any]:
+    """Tạo PostJob QUEUED từ 1 dòng READY của hàng chờ (Luồng 2 bước 4). Kiểm tra trùng lần 1 (FR-14)."""
+    s = cfg.load_settings()
+    clip = row.get("clip") or {}
+    clip_id = clip.get("id") or ""
+    folder = page["drive_folder"]
+    if row.get("status") != "READY" or not clip_id or not row.get("caption", {}).get("ok"):
+        return {"ok": False, "code": "NOT_READY", "message": "Bài chưa sẵn sàng (thiếu clip, link hoặc caption)."}
+    if db.history_exists(clip_id):
+        log.info("SKIP_ALREADY_POSTED page=%s clip=%s (khi tạo bài)", folder, clip.get("name"))
+        return {"ok": False, "code": "SKIP_ALREADY_POSTED", "message": "Clip này đã đăng (theo Lịch sử) - không tạo bài."}
+    active = [j for j in db.jobs_for_clip(clip_id) if j["status"] in ACTIVE_STATES]
+    if active:
+        return {"ok": False, "code": "JOB_EXISTS",
+                "message": f"Clip này đã có bài ({STATUS_LABEL.get(active[0]['status'])}) - không tạo trùng."}
+    dry = bool(s["dry_run"])
+    if not dry and not db.first_run_completed():
+        return {"ok": False, "code": "FIRST_RUN_LOCK",
+                "message": "Chưa Hoàn tất đánh dấu lần đầu - chưa được đăng thật (tránh đăng lại bài cũ)."}
+    if not dry and not page.get("page_id"):
+        return {"ok": False, "code": "PAGE_NO_ID", "message": "Page chưa có page_id - dán ID và token trước khi đăng thật."}
+    # NFR-02: không đăng cùng 1 video lên nhiều Page trong 1 ngày (cùng tên + dung lượng).
+    today = _fmt(_now())[:10]
+    for j in db.list_jobs(ACTIVE_STATES):
+        if (j["page_folder"] != folder and j["clip_name"] == clip.get("name")
+                and int(j["clip_size"] or 0) == int(clip.get("size") or 0) and j["created_at"][:10] == today):
+            return {"ok": False, "code": "SAME_VIDEO_OTHER_PAGE",
+                    "message": f"Video giống hệt đã có bài trên Page '{j['page_name']}' hôm nay - không đăng 2 Page cùng ngày."}
+    now = _now()
+    job = {
+        "id": uuid.uuid4().hex[:12], "page_folder": folder, "page_name": page.get("page_name", folder),
+        "page_id": str(page.get("page_id") or ""), "code": row["code"], "session": row.get("session"),
+        "clip_id": clip_id, "clip_name": clip.get("name", ""), "clip_path": clip.get("path", ""),
+        "clip_size": int(clip.get("size") or 0), "txt_hash": (row.get("doc") or {}).get("link_hash"),
+        "caption": row["caption"]["text"], "comment": row.get("comment") or "",
+        "status": QUEUED, "step": "NEW", "run_at": _fmt(run_at or now), "attempts": 0, "dry_run": int(dry),
+        "created_at": _fmt(now), "updated_at": _fmt(now),
+    }
+    db.insert_job(job)
+    db.add_event(job["id"], QUEUED, "NEW", "Tạo bài" + (" (DRY_RUN)" if dry else ""))
+    log.info("JOB_QUEUED job=%s page=%s code=%s dry_run=%s", job["id"], folder, job["code"], dry)
+    publisher.wake()
+    return {"ok": True, "job": job, "message": "Đã tạo bài - app sẽ xử lý ngay." if not dry
+            else "Đã tạo bài ở DRY_RUN - app chỉ mô phỏng, không đăng."}
+
+
+# ---------------- kiểm tra lại clip/link ngay trước khi đăng ----------------
+def revalidate(job: dict[str, Any]) -> dict[str, Any]:
+    """Ghép lại Page đó (lsjson Drive + link trong tool) để chắc clip còn, còn link và clip chưa đăng."""
+    from . import match_service
+    day, month, _ = (int(x) for x in job["code"].split("."))
+    res = match_service.match_one_page(job["page_folder"], day, month)
+    if res.get("error"):
+        return {"ok": False, "transient": True, "code": res["error"], "message": res.get("message", "")}
+    row = next((r for r in res.get("rows", []) if r["code"] == job["code"]), None)
+    if not row:
+        return {"ok": False, "code": "NO_CLIP", "message": "Không còn thấy clip của mã này trong .done."}
+    if row["status"] != "READY":
+        return {"ok": False, "code": row["status"], "message": row.get("message", "")}
+    if (row.get("clip") or {}).get("id") != job["clip_id"]:
+        return {"ok": False, "code": "CLIP_CHANGED", "message": "Clip của mã này đã đổi trên Drive - tạo lại bài."}
+    return {"ok": True, "caption": row["caption"]["text"], "comment": row.get("comment") or "",
+            "txt_hash": (row.get("doc") or {}).get("link_hash")}
+
+
+# ---------------- Publisher ----------------
+class Publisher:
+    def __init__(self) -> None:
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.current: str | None = None
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def start_background(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        # Khôi phục job dở dang do recovery.startup() làm trước khi gọi hàm này (Luồng 7).
+        self._thread = threading.Thread(target=self._loop, name="publisher", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                self.run_due_once()
+            except Exception:  # không để luồng nền chết
+                log.exception("PUBLISHER_LOOP_ERROR")
+            self._wake.wait(5)
+            self._wake.clear()
+
+    def run_due_once(self) -> str | None:
+        """Lấy đúng 1 bài đến giờ sớm nhất và xử lý. Trả về id bài đã xử lý."""
+        if is_stopped() or db.get_state("recovery_in_progress") == "true":
+            return None
+        watchdog_stuck_jobs()
+        now = _fmt(_now())
+        due = [j for j in db.list_jobs(DUE_STATES) if j["run_at"] <= now]
+        if not due:
+            return None
+        job = due[0]
+        self.current = job["id"]
+        try:
+            publish(job)
+        except Exception as e:
+            log.exception("JOB_INTERNAL_ERROR job=%s", job["id"])
+            _set(job, FAILED, error_code="INTERNAL_ERROR",
+                 error_message=f"Lỗi trong app: {type(e).__name__}. Bấm Gửi Log để báo Antigravity.")
+        finally:
+            self.current = None
+            _cleanup(job["id"])
+        return job["id"]
+
+
+publisher = Publisher()
+
+
+def _set(job: dict[str, Any], status: str, step: str | None = None, msg: str = "", **fields: Any) -> dict[str, Any]:
+    if step:
+        fields["step"] = step
+    new = db.update_job_with_event(job["id"], status, msg or fields.get("error_message") or "", **fields)
+    job.update(new)
+    if status in (FAILED, NEEDS_CHECK):  # lỗi đăng nghiêm trọng: chỉ tự gửi log khi chủ shop bật (mặc định TẮT)
+        from . import logsend
+        logsend.maybe_auto_send(f"bài {job.get('page_name')} {job.get('code')}: {status} {fields.get('error_code') or ''}")
+    return job
+
+
+def _cleanup(job_id: str) -> None:
+    d = TMP_DIR / f"job_{job_id}"
+    if d.exists():
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _snapshot(reason: str) -> None:
+    try:
+        from . import backup
+        backup.snapshot(reason)
+    except Exception:
+        log.exception("SNAPSHOT_ERROR")
+
+
+def _check_stop(job: dict[str, Any]) -> None:
+    if is_stopped():
+        raise Stopped()
+
+
+def _token_for(page_id: str) -> str:
+    return cfg.load_tokens().get(str(page_id), "")
+
+
+def _fail(job: dict[str, Any], kind: str, code: str, message: str, s: dict[str, Any]) -> None:
+    """Áp chính sách lỗi: tạm thời -> thử lại có giới hạn; 190 -> dừng Page; 429 -> tạm dừng Page."""
+    folder = job["page_folder"]
+    if job["step"] == "FINISH_SENT" and kind in (meta.TOKEN, meta.PERMANENT):
+        # Meta đã trả lời TỪ CHỐI bước finish (có phản hồi lỗi rõ ràng) -> Reel chắc chắn chưa lên.
+        db.update_job(job["id"], step="FINISH_REJECTED")
+        job["step"] = "FINISH_REJECTED"
+        if "is_ai_generated" in message:
+            message += " Nếu Meta không nhận tham số nhãn AI: tắt 'Gửi nhãn AI' trong Cài đặt rồi Thử lại."
+    uncertain = job["step"] in AFTER_FINISH
+    if kind == meta.TOKEN:
+        set_page_token_problem(folder, f"Page {job['page_name']}: {message}")
+        _set(job, FAILED, error_code=code, error_message=message)
+        log.warning("JOB_FAILED job=%s code=%s (không thử lại)", job["id"], code)
+        return
+    if kind == meta.RATE_LIMIT:
+        until = pause_page(folder, int(s.get("rate_limit_pause_min", 60)), code)
+        _set(job, RETRY_WAIT, run_at=until, error_code=code,
+             error_message=f"{message} Xét đăng lại lúc {until[11:16]}.")
+        return
+    if kind == meta.TRANSIENT:
+        attempts = int(job["attempts"]) + 1
+        if attempts <= int(s.get("retry_max_attempts", 3)):
+            delay = retry_delay_sec(attempts, s)
+            run_at = _fmt(_now() + timedelta(seconds=delay))
+            _set(job, RETRY_WAIT, attempts=attempts, run_at=run_at, error_code=code,
+                 error_message=f"{message} Thử lại lần {attempts} lúc {run_at[11:19]}.")
+            log.warning("JOB_RETRY job=%s attempt=%s in=%ss code=%s", job["id"], attempts, delay, code)
+            return
+        final = NEEDS_CHECK if uncertain else FAILED
+        _set(job, final, attempts=attempts, error_code=code,
+             error_message=f"{message} Đã thử lại {attempts - 1} lần không được."
+             + (" Không chắc Reel đã lên Page hay chưa - mở Page kiểm tra rồi bấm nút tương ứng." if uncertain
+                else " Kiểm tra mạng / Drive rồi bấm Thử lại."))
+        log.warning("JOB_%s job=%s code=%s", final, job["id"], code)
+        return
+    _set(job, NEEDS_CHECK if uncertain else FAILED, error_code=code, error_message=message)
+    log.warning("JOB_FAILED job=%s code=%s", job["id"], code)
+
+
+def publish(job: dict[str, Any]) -> dict[str, Any]:
+    """Luồng 3 - đăng 1 Reel. Luôn kết thúc ở 1 trạng thái rõ ràng, không có vòng lặp nóng."""
+    s = cfg.load_settings()
+    folder = job["page_folder"]
+    page = next((p for p in cfg.load_pages() if p["drive_folder"] == folder), None)
+    log.info("JOB_START job=%s page=%s code=%s step=%s attempt=%s", job["id"], folder, job["code"],
+             job["step"], job["attempts"])
+
+    # Bài đã qua bước finish: chỉ đối chiếu / đăng comment, tuyệt đối không đăng lại (FR-24).
+    if job["step"] in AFTER_FINISH:
+        return _reconcile_and_continue(job, s)
+    if job["step"] == "HISTORY_SAVED":
+        return _comment_step(job, s, _token_for(job["page_id"]))
+
+    # ---- 1. kiểm tra trước đăng ----
+    if page is None or not page.get("enabled", True):
+        return _set(job, HELD, error_code="PAGE_DISABLED", error_message="Page đã tắt hoặc đã xóa khỏi bảng.")
+    if db.history_exists(job["clip_id"]):  # kiểm tra trùng lần 2 (FR-14)
+        log.info("SKIP_ALREADY_POSTED job=%s clip=%s", job["id"], job["clip_name"])
+        return _set(job, SKIPPED, error_code="SKIP_ALREADY_POSTED",
+                    error_message="Clip đã đăng trước đó (theo Lịch sử) - không đăng lại.")
+    v = revalidate(job)
+    if not v["ok"]:
+        if v.get("transient"):
+            _fail(job, meta.TRANSIENT, v["code"], f"Không đọc được Drive: {v['message']}", s)
+            return job
+        return _set(job, HELD, error_code=v["code"],
+                    error_message=f"Lúc đăng, bài không còn hợp lệ: {v['message']}")
+    if v["txt_hash"] != job["txt_hash"] or v["caption"] != job["caption"]:
+        db.update_job(job["id"], caption=v["caption"], comment=v["comment"], txt_hash=v["txt_hash"])
+        db.add_event(job["id"], job["status"], job["step"],
+                     "Link đã đổi - cập nhật caption/comment theo link mới" if v["txt_hash"] != job["txt_hash"]
+                     else "Cập nhật caption theo mẫu mới (dòng đầu: Link mua giảm 20%)")
+        job.update(caption=v["caption"], comment=v["comment"], txt_hash=v["txt_hash"])
+
+    page_id = str(page.get("page_id") or "")
+    dry = bool(s["dry_run"]) or bool(job["dry_run"])
+    if dry:
+        note = "" if page_id and _token_for(page_id) else " Lưu ý: Page chưa có ID/token - đăng thật sẽ bị giữ."
+        log.info("DRY_RUN_SIMULATED job=%s page=%s code=%s caption_len=%s", job["id"], folder, job["code"],
+                 len(job["caption"]))
+        return _set(job, SIMULATED, step="DONE",
+                    msg=f"Đã mô phỏng: đủ điều kiện đăng, không gọi Meta, không tải clip.{note}")
+
+    # ---- chỉ đăng thật từ đây ----
+    if not db.first_run_completed():
+        return _set(job, HELD, error_code="FIRST_RUN_LOCK",
+                    error_message="Chưa Hoàn tất đánh dấu lần đầu - lịch đăng đang khóa.")
+    if not page_id or page_id != job["page_id"] and job["page_id"]:
+        return _set(job, HELD, error_code="PAGE_NO_ID", error_message="Page chưa có page_id hoặc page_id đã đổi.")
+    token = _token_for(page_id)
+    if not token:
+        return _set(job, HELD, error_code="TOKEN_MISSING", error_message="Page chưa có token - dán token trong Cài đặt Page.")
+    if page_token_problem(folder):
+        return _set(job, FAILED, error_code="TOKEN_INVALID_190", error_message=page_token_problem(folder) or "")
+    until = page_paused_until(folder)
+    if until:
+        return _set(job, RETRY_WAIT, run_at=until, msg=f"Page đang tạm dừng vì Meta giới hạn tốc độ tới {until[11:16]}.")
+    gap = db.get_state("next_real_post_at")
+    if gap and gap > _fmt(_now()):  # NFR-02: giãn cách 10-25 phút giữa 2 Reel thật
+        return _set(job, RETRY_WAIT, run_at=gap, msg=f"Giãn cách giữa 2 Reel - đăng lúc {gap[11:16]}.")
+    from . import health
+    block = health.posting_block_reason()
+    if block:  # Drive / ổ đĩa < 2 GB / SQLite lỗi: dừng đăng thật, không tính là 1 lần thử
+        return _set(job, QUEUED, run_at=_fmt(_now() + timedelta(minutes=5)),
+                    msg=f"Tạm chưa đăng - đèn sức khỏe đỏ: {block}")
+    timeout = int(s.get("command_timeout_sec", 120))
+    version = s.get("graph_version", "v27.0")
+
+    # TokenGuard (FR-25): đọc thử thông tin Page trước khi đăng.
+    tk = meta.check_page_token(page_id, token, version, timeout)
+    if not tk["ok"]:
+        from . import auth
+        vname = auth.mark_via_problem(page_id, tk.get("reason", ""), tk["message"])
+        if vname:  # lỗi của cả via -> mọi Page của via này dừng, via khác vẫn đăng
+            tk = {**tk, "message": f"Via {vname}: {tk['message']}"}
+        kind = {"TOKEN_INVALID_190": meta.TOKEN, "TOKEN_WRONG_PAGE": meta.TOKEN, "META_RATE_LIMIT": meta.RATE_LIMIT,
+                "META_NETWORK_ERROR": meta.TRANSIENT}.get(tk["code"], meta.PERMANENT)
+        _fail(job, kind, tk["code"], tk["message"], s)
+        return job
+    set_page_token_problem(folder, None)
+
+    work = TMP_DIR / f"job_{job['id']}"
+    _snapshot("before_job")
+    try:
+        _check_stop(job)
+        _set(job, POSTING, step="NEW", msg="Bắt đầu đăng", error_code=None, error_message=None)
+        # ---- 2. tải tạm đúng 1 clip ----
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        src = f"{s['drive_remote']}:{s['drive_path']}/{folder}/{job['clip_path']}"
+        dl_timeout = timeout + int(job["clip_size"] or 0) // (256 * 1024)
+        rclone_client.copy_file(src, str(work), dl_timeout)
+        files = [f for f in work.iterdir() if f.is_file()]
+        if len(files) != 1 or (job["clip_size"] and files[0].stat().st_size != int(job["clip_size"])):
+            raise rclone_client.RcloneError("CLIP_DOWNLOAD_BAD", "Tải clip không đủ dung lượng.")
+        clip_file = str(files[0])
+        _set(job, POSTING, step="DOWNLOADED", msg=f"Đã tải tạm clip ({files[0].stat().st_size // 1024} KB)")
+
+        # ---- 3. start - upload - finish ----
+        _check_stop(job)
+        st = meta.reels_start(page_id, token, version, timeout)
+        _set(job, POSTING, step="STARTED", video_id=st["video_id"], msg=f"start xong - video_id {st['video_id']}")
+        _check_stop(job)
+        up_timeout = timeout + int(job["clip_size"] or 0) // (128 * 1024)
+        meta.reels_upload(st["video_id"], token, version, clip_file, up_timeout, st.get("upload_url", ""))
+        _set(job, POSTING, step="UPLOADED", msg="upload xong")
+        _check_stop(job)
+        # Checkpoint TRƯỚC khi gọi finish: từ đây Reel có thể đã lên Page.
+        _set(job, POSTING, step="FINISH_SENT", msg="Gửi finish (đăng Reel)")
+        cap = caption_mod.link_first(job["caption"])
+        log.info("LINK_LABEL job=%s dòng đầu caption=%r - chỉ là dòng chữ; thẻ xem trước link do Facebook "
+                 "lấy từ Shopee, tool KHÔNG đổi tên thẻ đó", job["id"], cap.split("\n", 1)[0][:120])
+        meta.reels_finish(page_id, st["video_id"], token, version, cap, timeout,
+                          ai_label=bool(s.get("ai_label_param", True)))
+        _set(job, POSTING, step="FINISHED", msg="finish xong - Meta nhận đăng")
+    except Stopped:
+        _set(job, QUEUED, step="NEW", video_id=None, run_at=_fmt(_now()), msg="Dừng khẩn cấp - bài trả về hàng chờ")
+        return job
+    except rclone_client.RcloneError as e:
+        kind = meta.PERMANENT if e.code in ("RCLONE_NOT_INSTALLED", "RCLONE_CMD_BLOCKED") else meta.TRANSIENT
+        _fail(job, kind, e.code, e.message, s)
+        return job
+    except meta.GraphError as e:
+        _fail(job, e.kind, e.code, e.message, s)
+        return job
+    finally:
+        shutil.rmtree(work, ignore_errors=True)  # không giữ clip trên máy (NFR-04)
+
+    return _after_finish(job, s, token)
+
+
+def _after_finish(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[str, Any]:
+    """Lấy post_id, ghi PostHistory ngay (khóa chống trùng), rồi đăng comment link."""
+    version, timeout = s.get("graph_version", "v27.0"), int(s.get("command_timeout_sec", 120))
+    post_id = None
+    for _ in range(int(s.get("post_id_poll_times", 6))):
+        try:
+            info = meta.video_status(job["video_id"], token, version, timeout)
+            post_id = info.get("post_id")
+            if post_id:
+                break
+        except meta.GraphError:
+            pass
+        _sleep(int(s.get("post_id_poll_sec", 10)))
+    # Lưu ID đầy đủ {page_id}_{post_id} (Meta trả post_id trần) - đúng ID để đăng comment.
+    ref = meta.full_post_id(job["page_id"], post_id) if post_id else f"video:{job['video_id']}"
+    job.update(db.record_posted_with_job(
+        job, ref, f"Reel đã lên - {'post_id ' + ref if post_id else 'Meta chưa trả post_id, lưu theo video_id'}",
+        ai_label_status=AI_NEEDS_MANUAL, pin_status=None))
+    # Giãn cách tối thiểu giữa 2 Reel thật (kể cả bài tạo tay); giờ kế hoạch của Scheduler đã có jitter 10-25 phút.
+    db.set_state("next_real_post_at", _fmt(_now() + timedelta(minutes=int(s.get("jitter_min", 10)))))
+    log.info("REEL_POSTED job=%s page=%s code=%s post=%s", job["id"], job["page_folder"], job["code"], ref)
+    return _comment_step(job, s, token)
+
+
+def _comment_step(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[str, Any]:
+    if not job.get("comment"):
+        return _set(job, POSTED, step="DONE", comment_status="SKIPPED", msg="Không có comment link")
+    if not token:
+        return _set(job, COMMENT_FAILED, comment_status="FAILED", error_code="TOKEN_MISSING",
+                    error_message="Thiếu token - không đăng được comment link.")
+    # Luôn đăng comment lên ID đầy đủ {page_id}_{post_id}; bài cũ lưu post_id trần / video:... được ghép lại tại đây.
+    target = meta.full_post_id(job["page_id"], job["post_id"], job.get("video_id"))
+    # Đăng comment 5-10 giây sau khi Reel có post_id, bằng chính token Page đó.
+    lo, hi = float(s.get("comment_delay_min_sec", 5)), float(s.get("comment_delay_max_sec", 10))
+    _sleep(random.uniform(lo, max(lo, hi)))
+    try:
+        cid = meta.post_comment(target, token, s.get("graph_version", "v27.0"), caption_mod.link_first(job["comment"]),
+                                int(s.get("command_timeout_sec", 120)))
+    except meta.GraphError as e:
+        if meta.object_not_ready(e):
+            # Reel vừa lên, Meta chưa cho comment (#100/33) -> tự chờ rồi thử lại, không bắt chủ shop bấm tay.
+            delays = [int(x) for x in (s.get("comment_not_ready_delays_sec") or [30, 60, 120, 300, 600])]
+            n = int(job.get("comment_wait_tries") or 0)
+            if n < len(delays):
+                run_at = _fmt(_now() + timedelta(seconds=delays[n]))
+                log.info("COMMENT_NOT_READY job=%s try=%s/%s chờ %ss", job["id"], n + 1, len(delays), delays[n])
+                return _set(job, RETRY_WAIT, step="HISTORY_SAVED", run_at=run_at, comment_wait_tries=n + 1,
+                            error_code="COMMENT_NOT_READY",
+                            error_message=f"Reel đã lên nhưng Meta chưa cho comment (bài đang xử lý). "
+                                          f"Tự thử lại lúc {run_at[11:19]} (lần {n + 1}/{len(delays)}).")
+        if e.kind == meta.TRANSIENT and int(job["attempts"]) < int(s.get("retry_max_attempts", 3)):
+            _fail(job, e.kind, e.code, "Comment link lỗi tạm thời - Reel đã đăng, chỉ thử lại comment.", s)
+            return job
+        if e.kind == meta.TOKEN:
+            set_page_token_problem(job["page_folder"], f"Page {job['page_name']} cần lấy token mới (mã 190).")
+        return _set(job, COMMENT_FAILED, comment_status="FAILED", error_code=e.code,
+                    error_message=f"Reel đã đăng nhưng comment link lỗi: {e.message} Bấm 'Đăng lại comment' hoặc đăng tay.")
+    log.info("COMMENT_POSTED job=%s comment=%s", job["id"], cid)
+    db.update_job(job["id"], comment_id=cid, comment_status="OK")
+    status, pin, msg = _verify_first_comment(target, cid, s, token)
+    _set(job, status, step="DONE", comment_id=cid, comment_status="OK", pin_status=pin, error_code=None,
+         error_message=None, msg=msg)
+    _snapshot("after_job")
+    return job
+
+
+def _verify_first_comment(target: str, cid: str, s: dict[str, Any], token: str) -> tuple[str, str, str]:
+    """Đọc lại comment cấp 1 đầu tiên của Reel qua Graph API. Không bao giờ chặn lịch đăng:
+    kết quả nào cũng là trạng thái cuối, không có bước tay."""
+    version, timeout = s.get("graph_version", "v27.0"), int(s.get("command_timeout_sec", 120))
+    tries = max(1, int(s.get("first_comment_check_times", 3)))
+    first = None
+    for i in range(tries):
+        try:
+            first = meta.first_comment(target, token, version, timeout)
+        except meta.GraphError as e:
+            log.info("FIRST_COMMENT_CHECK_ERROR comment=%s code=%s", cid, e.code)
+            first = None
+        if first:
+            break
+        if i < tries - 1:
+            _sleep(float(s.get("first_comment_check_sec", 3)))  # Meta có thể chậm vài giây mới liệt kê comment
+    if meta.same_comment(first, cid):
+        return PIN_AUTO_DONE, PIN_AUTO_FIRST, "Comment link là comment đầu tiên của Reel (đã kiểm qua Graph API)"
+    if first:
+        return POSTED, PIN_AUTO_NOT_FIRST, "Comment link đã đăng nhưng không đứng đầu (đã có comment khác trước)"
+    return POSTED, PIN_AUTO_UNCHECKED, "Comment link đã đăng - Meta chưa trả kết quả kiểm vị trí"
+
+
+def _reconcile_and_continue(job: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
+    """FR-24: lần trước đã gửi finish nhưng chưa chắc kết quả -> hỏi Meta về video_id, không đăng lại."""
+    token = _token_for(job["page_id"])
+    if not job.get("video_id") or not token:
+        return _set(job, NEEDS_CHECK, error_code="RECONCILE_NO_DATA",
+                    error_message="Không đủ dữ liệu để đối chiếu với Meta. Mở Page kiểm tra Reel rồi bấm nút tương ứng.")
+    try:
+        info = meta.video_status(job["video_id"], token, s.get("graph_version", "v27.0"),
+                                 int(s.get("command_timeout_sec", 120)))
+    except meta.GraphError as e:
+        _fail(job, e.kind if e.kind != meta.PERMANENT else meta.TRANSIENT, e.code,
+              f"Chưa đối chiếu được với Meta: {e.message}", s)
+        return job
+    st = info.get("status") or {}
+    vs = str(st.get("video_status") or "").lower()
+    phase = str((st.get("publishing_phase") or {}).get("status") or "").lower()
+    log.info("RECONCILE job=%s video_status=%s publishing=%s post_id=%s", job["id"], vs, phase, bool(info.get("post_id")))
+    if info.get("post_id") or phase in ("complete", "in_progress"):
+        db.add_event(job["id"], job["status"], job["step"], "Đối chiếu Meta: Reel đã lên - không đăng lại")
+        return _after_finish(job, s, token)
+    if vs == "error" or phase == "error":
+        return _set(job, QUEUED, step="NEW", video_id=None, run_at=_fmt(_now()),
+                    msg="Đối chiếu Meta: video lần trước bị lỗi, chưa lên Page - đăng lại từ đầu")
+    return _set(job, NEEDS_CHECK, error_code="RECONCILE_UNSURE",
+                error_message=f"Meta báo video '{vs or '?'}' / đăng '{phase or '?'}' - chưa chắc Reel đã lên. "
+                              "Mở Page kiểm tra rồi bấm 'Đã có trên Page' hoặc 'Chưa có - đăng lại'.")
+
+
+# ---------------- khôi phục / chống treo (FR-28, FR-29) ----------------
+def recover_on_start() -> int:
+    """Job đang POSTING khi app tắt: đưa về hàng chờ; bước sau finish sẽ đối chiếu Meta, không đăng lại."""
+    n = 0
+    for j in db.list_jobs((POSTING,)):
+        _set(j, RETRY_WAIT, run_at=_fmt(_now()), msg="Mở lại app - bài dở dang được xử lý tiếp"
+             + (" (đối chiếu Meta trước, không đăng lại)" if j["step"] in AFTER_FINISH else ""))
+        n += 1
+    if n:
+        log.warning("JOBS_RECOVERED %s", n)
+    return n
+
+
+def watchdog_stuck_jobs() -> None:
+    s = cfg.load_settings()
+    limit = _fmt(_now() - timedelta(minutes=int(s.get("posting_stuck_min", 15))))
+    for j in db.list_jobs((POSTING,)):
+        if j["id"] != publisher.current and j["updated_at"] < limit:
+            log.warning("TASK_TIMEOUT job=%s kẹt POSTING quá hạn", j["id"])
+            _set(j, RETRY_WAIT, run_at=_fmt(_now()), msg="Kẹt ở Đang đăng quá 15 phút - xử lý lại (đối chiếu trước)")
+
+
+# ---------------- thao tác tay của chủ shop ----------------
+def job_action(job_id: str, action: str) -> dict[str, Any]:
+    job = db.get_job(job_id)
+    if not job:
+        return {"ok": False, "message": "Không tìm thấy bài."}
+    st = job["status"]
+    now = _fmt(_now())
+    if action == "cancel" and st in (QUEUED, RETRY_WAIT, FAILED, HELD, NEEDS_CHECK) and job["step"] not in AFTER_FINISH:
+        _set(job, CANCELLED, msg="Chủ shop hủy bài")
+    elif action == "retry" and st in (FAILED, HELD) and job["step"] not in AFTER_FINISH:
+        if db.history_exists(job["clip_id"]):
+            return {"ok": False, "message": "Clip đã đăng - không thử lại."}
+        set_page_token_problem(job["page_folder"], None)
+        _set(job, QUEUED, step="NEW", attempts=0, video_id=None, run_at=now, error_code=None, error_message=None,
+             msg="Chủ shop bấm Thử lại")
+    elif action == "retry_comment" and st == COMMENT_FAILED:
+        _set(job, RETRY_WAIT, step="HISTORY_SAVED", attempts=0, comment_wait_tries=0, run_at=now,
+             msg="Chủ shop bấm Đăng lại comment")
+    elif action == "checked_not_posted" and st == NEEDS_CHECK:
+        _set(job, QUEUED, step="NEW", attempts=0, video_id=None, run_at=now, error_code=None, error_message=None,
+             msg="Chủ shop đã kiểm tra Page: Reel CHƯA có - đăng lại")
+    elif action == "checked_posted" and st == NEEDS_CHECK:
+        if job.get("post_id"):
+            ref = job["post_id"]
+        elif job.get("video_id"):
+            ref = f"video:{job['video_id']}"
+        else:
+            ref = "manual-check"
+        db.record_posted(job, ref)
+        _set(job, COMMENT_FAILED, step="HISTORY_SAVED", post_id=ref, comment_status="FAILED",
+             ai_label_status=AI_NEEDS_MANUAL, pin_status=None,
+             error_code="COMMENT_NOT_SENT", error_message="Reel đã có trên Page - bấm Đăng lại comment hoặc đăng tay.",
+             msg="Chủ shop đã kiểm tra Page: Reel ĐÃ có - ghi Lịch sử, không đăng lại")
+    elif action == "ai_confirm" and st in POSTED_STATES:
+        db.update_job(job_id, ai_label_status=AI_CONFIRMED)
+        db.add_event(job_id, st, job["step"], "Chủ shop xác nhận thấy nhãn AI trên Reel")
+    else:
+        return {"ok": False, "message": f"Không làm được '{action}' khi bài đang ở trạng thái {STATUS_LABEL.get(st, st)}."}
+    log.info("JOB_ACTION job=%s action=%s", job_id, action)
+    publisher.wake()
+    return {"ok": True, "job": db.get_job(job_id)}
+
+
+# ---------------- màn Lịch sử: Xóa dòng / Đăng lại ----------------
+# Bài đang chờ / đang đăng không xóa được (tránh mất dấu bài đang chạy).
+DELETE_BLOCKED = (QUEUED, POSTING, RETRY_WAIT)
+# Nút Đăng lại chỉ có ở 3 trạng thái này.
+REPOST_STATES = (CANCELLED, FAILED, COMMENT_FAILED)
+
+
+def delete_job(job_id: str) -> dict[str, Any]:
+    """Xóa 1 dòng khỏi Lịch sử (post_jobs + job_events). CHỈ xóa hiển thị trong app:
+    không gọi Meta, Reel trên Facebook giữ nguyên; bảng chống trùng (history) GIỮ NGUYÊN
+    nên clip đã đăng vẫn không bao giờ bị đăng lại."""
+    job = db.get_job(job_id)
+    if not job:
+        return {"ok": False, "message": "Không tìm thấy dòng này (có thể đã xóa)."}
+    if job["status"] in DELETE_BLOCKED:
+        return {"ok": False, "message": f"Bài đang ở trạng thái {STATUS_LABEL.get(job['status'])} - không xóa. "
+                                        "Chờ đăng xong hoặc Hủy bài ở Hàng chờ Đăng trước."}
+    db._q("DELETE FROM job_events WHERE job_id=?", (job_id,))
+    db._q("DELETE FROM post_jobs WHERE id=?", (job_id,))
+    db._q("UPDATE day_plan SET job_id=NULL WHERE job_id=?", (job_id,))  # giữ trạng thái kế hoạch, chỉ bỏ liên kết
+    log.info("JOB_DELETED job=%s page=%s code=%s status=%s (chỉ xóa trong app, không xóa Reel)",
+             job_id, job["page_folder"], job["code"], job["status"])
+    return {"ok": True, "message": "Đã xóa dòng khỏi Lịch sử (Reel trên Facebook không bị xóa)."}
+
+
+def repost_job(job_id: str) -> dict[str, Any]:
+    """Đăng lại từ màn Lịch sử.
+    - Đã hủy / Lỗi: tạo BÀI MỚI từ đúng clip trên Drive + link hiện tại của mã đó, đăng lại từ đầu qua luồng thường.
+    - Đã đăng - comment lỗi: Reel ĐÃ có trên Page -> chỉ đăng lại comment (đăng lại Reel = đăng trùng)."""
+    job = db.get_job(job_id)
+    if not job:
+        return {"ok": False, "message": "Không tìm thấy bài."}
+    st = job["status"]
+    if st not in REPOST_STATES:
+        return {"ok": False, "message": f"Không đăng lại bài ở trạng thái {STATUS_LABEL.get(st, st)}."}
+    if st == COMMENT_FAILED:
+        r = job_action(job_id, "retry_comment")
+        if r["ok"]:
+            r["message"] = "Reel đã có trên Page - chỉ đăng lại comment link (không đăng trùng Reel)."
+            r["mode"] = "comment"
+        return r
+    if job["step"] in AFTER_FINISH:
+        return {"ok": False, "message": "Bài lỗi sau khi đã gửi lệnh đăng - Reel có thể đã lên. "
+                                        "Kiểm tra Page trước, không đăng lại để tránh trùng."}
+    if db.history_exists(job["clip_id"]):
+        return {"ok": False, "message": "Clip này đã đăng thành công (theo Lịch sử) - không đăng trùng."}
+    page = next((p for p in cfg.load_pages() if p["drive_folder"] == job["page_folder"]), None)
+    if not page:
+        return {"ok": False, "message": "Page của bài này không còn trong danh sách Page."}
+    from . import match_service
+    try:
+        day, month, _ = (int(x) for x in job["code"].split("."))
+    except ValueError:
+        return {"ok": False, "message": f"Mã bài {job['code']} sai dạng - không đăng lại được."}
+    res = match_service.match_one_page(job["page_folder"], day, month)
+    if res.get("error"):
+        return {"ok": False, "message": f"Chưa đọc được Drive: {res.get('message', '')} - thử lại sau."}
+    row = next((r for r in res.get("rows", []) if r["code"] == job["code"]), None)
+    if not row:
+        return {"ok": False, "message": "Không còn thấy clip của mã này trong .done - không đăng lại."}
+    if row["status"] != "READY":
+        return {"ok": False, "message": f"Mã này chưa sẵn sàng ({row['status']}): {row.get('message', '')}"}
+    if (row.get("clip") or {}).get("id") != job["clip_id"]:
+        return {"ok": False, "message": "Clip của mã này đã đổi trên Drive - tạo bài mới ở Hàng chờ Đăng."}
+    r = enqueue(page, row)
+    if not r["ok"]:
+        return r
+    new_id = r["job"]["id"]
+    db.add_event(job_id, st, job["step"], f"Chủ shop bấm Đăng lại - tạo bài mới {new_id}")
+    db.add_event(new_id, QUEUED, "NEW", f"Đăng lại từ bài {job_id} ({STATUS_LABEL.get(st)})")
+    log.info("JOB_REPOST old=%s new=%s page=%s code=%s", job_id, new_id, job["page_folder"], job["code"])
+    return {"ok": True, "mode": "new_job", "job": r["job"],
+            "message": f"Đã tạo bài mới để đăng lại {job['code']} - {page.get('page_name', '')}."}
+
+
+def view() -> dict[str, Any]:
+    jobs = db.list_jobs(limit=300)
+    for j in jobs:
+        j["label"] = STATUS_LABEL.get(j["status"], j["status"])
+        j["events"] = db.job_events(j["id"])
+    pages = cfg.load_pages()
+    return {
+        "jobs": jobs,
+        "stopped": is_stopped(),
+        "current": publisher.current,
+        "dry_run": bool(cfg.load_settings()["dry_run"]),
+        "next_real_post_at": db.get_state("next_real_post_at"),
+        "paused_pages": {p["drive_folder"]: page_paused_until(p["drive_folder"]) for p in pages
+                         if page_paused_until(p["drive_folder"])},
+        "token_problems": {p["drive_folder"]: page_token_problem(p["drive_folder"]) for p in pages
+                           if page_token_problem(p["drive_folder"])},
+        "ai_unconfirmed": [j for j in jobs if j["status"] in POSTED_STATES and j.get("ai_label_status") != AI_CONFIRMED],
+    }

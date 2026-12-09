@@ -1,0 +1,16 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Reels Auto Poster</title>
+<style>
+html,body{height:100%;margin:0;background:#F0F2F5;font-family:"Segoe UI",system-ui,sans-serif;color:#1C2B33}
+.c{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
+.card{background:#fff;border-radius:12px;padding:32px 40px;box-shadow:0 1px 3px rgba(0,0,0,.12);text-align:center;min-width:360px}
+img{width:72px;height:72px}
+h1{font-size:20px;margin:8px 0 4px}
+#m{color:#65676B;font-size:14px}
+.bar{height:4px;background:#E4E6EB;border-radius:2px;overflow:hidden;margin-top:18px}
+.bar i{display:block;height:100%;width:35%;background:#0866FF;border-radius:2px;animation:s 1.2s ease-in-out infinite}
+@keyframes s{0%{margin-left:-35%}100%{margin-left:100%}}
+</style></head><body><div class="c"><div class="card">
+<img src="icon.png" alt=""><h1>Reels Auto Poster</h1><div id="m"></div><div class="bar"><i></i></div>
+</div></div>
+<script>document.getElementById('m').textContent=new URLSearchParams(location.search).get('m')||'Đang mở...';</script>
+</body></html>

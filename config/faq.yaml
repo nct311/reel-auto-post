@@ -1,0 +1,50 @@
+# faq.yaml - nguyên liệu sinh gói điền Botcake (mục 7, mục 17).
+# KHÔNG dùng cho bot care trong app (app không có bot care).
+# Cố tình KHÔNG ghi giá, phí ship, giảm giá, chính sách đổi trả cụ thể.
+# Câu nào chưa có chính sách thật thì trỏ khách sang link Shopee ở comment link.
+# Biến được thay khi sinh gói: {ten_san_pham}, {ten_set}, {link}
+#
+# Chủ shop đọc, sửa câu trả lời nếu shop có chính sách thật, rồi đổi
+# approved_by_owner thành true để qua Phase 0.
+
+approved_by_owner: true  # chủ shop duyệt 07/12/2026
+
+groups:
+  gia:
+    label: Hỏi giá
+    keywords: ["giá", "bao nhiêu", "bn", "giá sao", "nhiêu tiền"]
+    answer: "Dạ giá {ten_san_pham} đang cập nhật trực tiếp trên Shopee, chị bấm link này xem giá và ưu đãi mới nhất nhé: {link}"
+  ship:
+    label: Hỏi ship / giao hàng
+    keywords: ["ship", "giao hàng", "phí ship", "bao lâu nhận", "freeship"]
+    answer: "Dạ phí ship và thời gian giao {ten_san_pham} Shopee tính theo địa chỉ của chị, chị xem ngay trong link đặt hàng nhé: {link}"
+  doi_tra:
+    label: Hỏi đổi trả
+    keywords: ["đổi trả", "đổi size", "trả hàng", "đổi được không"]
+    answer: "Dạ chính sách đổi trả của {ten_san_pham} áp dụng theo Shopee, chị xem chi tiết trong trang sản phẩm nhé: {link}"
+  size:
+    label: Hỏi size
+    keywords: ["size", "sz", "cân nặng", "kg", "cao", "mặc vừa không"]
+    answer: "Dạ bảng size của {ten_san_pham} có trong trang sản phẩm, chị đối chiếu số đo giúp em nhé: {link}"
+  chat_lieu:
+    label: Hỏi chất liệu
+    keywords: ["chất", "chất liệu", "vải", "dày không", "mỏng không"]
+    answer: "Dạ chất liệu {ten_san_pham} được mô tả chi tiết kèm ảnh thật ở trang sản phẩm, chị xem giúp em nhé: {link}"
+  cam_on_khen:
+    label: Cảm ơn / khen
+    keywords: ["đẹp quá", "xinh", "cảm ơn", "thanks", "ưng"]
+    answer: "Dạ em cảm ơn chị nhiều ạ. Link {ten_san_pham} đây chị nhé: {link}"
+
+# Nhóm thứ 7: chuyển người thật - gói Botcake chỉ gắn nhãn, KHÔNG tự trả lời.
+handoff_to_human:
+  label: Chuyển người thật
+  keywords:
+    - khiếu nại
+    - hoàn tiền
+    - sai hàng
+    - thiếu hàng
+    - hỏng
+    - rách
+    - lừa đảo
+    - không nhận được hàng
+    - giao nhầm

@@ -1,0 +1,61 @@
+{
+  "name": "reels-auto-poster",
+  "productName": "Reels Auto Poster",
+  "version": "0.7.6",
+  "description": "Reels Auto Poster - cửa sổ desktop",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "stage": "node stage_program.js",
+    "dist": "node stage_program.js && electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "local.reelsautoposter",
+    "productName": "Reels Auto Poster",
+    "files": [
+      "main.js",
+      "splash.html",
+      "icon.png",
+      "icon.ico"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico"
+    },
+    "extraResources": [
+      {
+        "from": "build/program",
+        "to": "program"
+      }
+    ],
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Setup ReelsAutoPoster.exe",
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Reels Auto Poster",
+      "uninstallDisplayName": "Reels Auto Poster",
+      "deleteAppDataOnUninstall": true,
+      "runAfterFinish": true,
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "include": "installer.nsh"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0"
+  }
+}

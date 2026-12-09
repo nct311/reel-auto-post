@@ -1,0 +1,17 @@
+# categories.yaml - danh mục + hashtag cho caption (mục 7, FR-11).
+# Caption có đúng 6 hashtag: 3 cố định + 3 hashtag của danh mục.
+# Chủ shop duyệt rồi đổi approved_by_owner thành true.
+
+approved_by_owner: true  # chủ shop duyệt 07/12/2026
+
+fixed_hashtags: ["#ShopeeVN", "#ShopeeFinds", "#ShopeeHaul"]
+
+default_category: thoi_trang_nu
+
+categories:
+  thoi_trang_nu:
+    label: Thời trang nữ
+    hashtags: ["#ThoiTrangNu", "#PhoiDo", "#OOTD"]   # hashtag ngắn: cả caption phải < 150 ký tự
+
+# Page bán hàng khác thời trang nữ: thêm danh mục ở đây,
+# rồi ghi category: <mã danh mục> cho Page đó trong pages.yaml.

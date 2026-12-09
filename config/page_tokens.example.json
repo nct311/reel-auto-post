@@ -1,0 +1,4 @@
+{
+  "_huong_dan": "Sao chép thành page_tokens.json (hoặc dán token trong app). Dạng {\"<page_id>\": \"<page access token>\"}. File này chỉ để local, không gửi ai.",
+  "123456789012345": "EAAB...token-cua-Page..."
+}

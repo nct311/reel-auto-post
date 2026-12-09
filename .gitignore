@@ -1,0 +1,52 @@
+# ===== BÍ MẬT - không bao giờ đưa lên git =====
+config/page_tokens.json
+config/meta_app_secret.txt
+config/botcake_tokens.json
+config/settings.yaml
+config/pages.yaml
+*.secret
+*.key
+*.pem
+.env
+.env.*
+!.env.example
+
+# ===== dữ liệu chạy thật =====
+data/
+logs/
+backup/
+exports/
+tmp/
+support_server/
+releases/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# ===== video / gói tải về =====
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.zip
+
+# ===== build / môi trường =====
+.venv/
+venv/
+__pycache__/
+*.pyc
+desktop/node_modules/
+desktop/dist/
+desktop/build/
+*.exe
+
+# ===== công cụ cá nhân =====
+.claude/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
