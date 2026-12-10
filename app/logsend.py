@@ -59,8 +59,8 @@ def _secret_values() -> list[str]:
     except Exception:
         pass
     try:
-        if len(cfg.load_app_secret()) >= 8:
-            vals.append(cfg.load_app_secret())
+        from . import auth
+        vals += auth.all_app_secrets()
     except Exception:
         pass
     s = cfg.load_settings()
@@ -231,7 +231,7 @@ def pack_path(name: str | None = None) -> Path | None:
 def check_url(url: str) -> str | None:
     """None nếu dùng được. Bắt buộc HTTPS; riêng máy này (127.0.0.1 / localhost) cho http để thử."""
     if not url:
-        return "Tool chưa được cấu hình địa chỉ nhận log - bấm Tải file log để gửi tay."
+        return "Chưa có server nhận log - log không được gửi đi đâu. Bấm Tải file log nếu cần lưu file."
     u = urllib.parse.urlsplit(url)
     if u.scheme == "https" and u.netloc:
         return None

@@ -614,3 +614,119 @@ Test: `tests/test_history_ui.py` thêm 2 test (lọc đúng bài, ID đầy đ�
   - Đăng thật với Meta giả lập: caption gửi lên = `Link mua giảm 20%: <link>` + đúng y caption đã sửa.
   - Giao diện trên bản sao (dry_run): dán link hiện caption tự sinh 121/150; thêm chữ thì báo đỏ "163/150 - vượt 13" và chặn Lưu; sửa thành caption riêng thì lưu xong mở lại đúng.
 - **Chưa kiểm**: đăng 1 Reel thật lên Facebook với caption sửa tay (cần bạn đồng ý đăng công khai).
+
+## Hẹn giờ riêng từng bài + Đăng ngay + khối "Đã lưu" thu gọn (09/12/2026, v0.7.7)
+
+**Hẹn giờ riêng (Hàng chờ Đăng › Nhập link, bảng các bài)**
+- Mỗi bài chưa đăng có ô chọn ngày + giờ (mặc định là giờ tool tự xếp trong khung sáng/tối của Cài đặt chung) và nút **Lưu giờ**.
+- Giờ riêng lưu ở bảng mới `slot_times` (ngày, Page, buổi). `scheduler.set_time` cập nhật ngay:
+  - bài đã tạo (Sẵn sàng / Chờ thử lại): dời đúng `run_at` của bài đó;
+  - bài chưa tạo: đổi `day_plan.planned_at`; ngày chưa lập lịch thì `compute_plan` áp giờ riêng khi lập;
+  - dời sang ngày khác: chỉ được khi bài đã đủ clip + link + caption (tạo bài ngay với giờ mới).
+- Không đổi giờ bài khác. Giờ đã qua thì từ chối. Bài đang / đã đăng không đổi được.
+- Giờ riêng ngoài khung sáng/tối không bị coi là "Lỡ khung giờ". Bù quá giờ (`reschedule_overdue_jobs`) tính khung tới ít nhất giờ hẹn + 30 phút.
+
+**Đăng ngay** (nút ở từng dòng bài, và trong khối "Đã lưu")
+- `scheduler.post_now` đăng ngay, không chờ giờ hẹn:
+  - chỉ khi bài đủ clip + link + caption;
+  - bài đã tạo sẵn thì đưa `run_at` về bây giờ, không tạo bài mới;
+  - bấm nhiều lần vẫn là 1 bài. Đã đăng / đã mô phỏng thì từ chối.
+- Lịch của ngày đó gặp bài đã có (kể cả khi Đăng ngay trước lúc lập lịch) thì gắn vào bài đó, không tạo bài thứ 2.
+- Trạng thái trong bảng: "Đang đăng" khi bài đã tới giờ, "Đã hẹn HH:MM" khi chưa, rồi "Đã đăng" / "Đã mô phỏng". Bảng tự làm mới mỗi 8 giây trong ~3 phút sau khi bấm.
+
+**Khối "Đã lưu" sau khi bấm Lưu link**
+- Mặc định thu gọn, chỉ 1 dòng "Đã lưu 9.12.2 - Her Daily look: 2 Set, 2 link" kèm nút **Đăng ngay** ngay dưới.
+- Nút Mở rộng / Thu gọn hiện / ẩn bảng Set, Caption, Comment link.
+
+**Kiểm tra**
+- `tests/test_schedule_time.py` (7 test):
+  - đổi giờ 1 bài thì bài khác giữ giờ;
+  - đăng đúng giờ mới (14:00, ngoài khung sáng), không đăng giờ cũ, không bị Lỡ khung;
+  - giờ riêng cho ngày mai được áp khi lập lịch;
+  - Đăng ngay chỉ tạo 1 bài, không trùng với lịch, không đăng lại;
+  - dời / Đăng ngay bài đã tạo;
+  - Đăng ngay trước khi có lịch ngày đó;
+  - kiểm tra giao diện.
+- Toàn bộ bộ test cũ PASS.
+- Giao diện trên bản sao (DRY_RUN, clip thật 9.12.2 của Her Daily Look trên Drive, chỉ đọc):
+  - khối Đã lưu mặc định 1 dòng, Mở rộng / Thu gọn đúng;
+  - đổi giờ 9.12.2 từ 19:03 sang 20:40 thì 9.12.1 vẫn 07:34;
+  - bấm Đăng ngay thì bài mô phỏng xong trong vài giây, dòng chuyển "Đã mô phỏng (DRY_RUN)", hết nút Đăng ngay / ô giờ.
+- **Chưa kiểm**: đăng thật lên Facebook (cần chủ shop đồng ý + tắt DRY_RUN).
+
+## Dòng "Link mua giảm 20%" xuống CUỐI caption (09/12/2026, v0.7.7)
+- Phase 5: 19 PASS sau cả 2 thay đổi (hẹn giờ + thứ tự caption).
+- Caption mới theo thứ tự: câu mở đầu → "👇 Đủ link ở bình luận" → hashtag → **"Link mua giảm 20%: <link chính>"** ở dòng cuối (`caption._with_link`). Áp dụng cho cả caption tự sinh lẫn caption sửa tay.
+- Dòng link vẫn tính ngoài giới hạn 150 ký tự.
+- Comment ghim không đổi: dòng đầu vẫn là "Link mua giảm 20%: <link chính>".
+- Bài đã tạo trước đó (dòng link ở đầu): lúc đăng, `publisher` dùng `caption.link_last` để chuyển dòng link xuống cuối trước khi gửi Meta. Bài chưa tới giờ cũng được ghép lại theo mẫu mới.
+- Giao diện: ghi chú và dòng nhắc dưới ô Caption đổi thành "Dòng cuối tool tự thêm (sau hashtag)".
+- Test cập nhật:
+  - phase3: dòng cuối là link, ngay trước là hashtag; comment dòng đầu là link;
+  - phase4: bài cũ link ở đầu thì caption gửi Meta có link ở cuối, comment link ở đầu;
+  - links: lưu link thì caption kết thúc bằng dòng link; caption sửa tay cũng vậy; đăng giả lập gửi đúng thứ tự.
+- Toàn bộ test PASS. **Chưa kiểm**: đăng Reel thật lên Facebook.
+
+## Bảng Set dưới mỗi bài mặc định thu gọn (09/12/2026, v0.7.8)
+- Danh sách bài ở Hàng chờ Đăng › Nhập link: mỗi bài chỉ còn 1 dòng tóm tắt (giờ, Page, mã, trạng thái, "x Set · y link · tên sản phẩm chính").
+- Bảng Set / Tên sản phẩm / Link Shopee + Caption + Comment chỉ mở khi bấm vào dòng bài hoặc nút **Xem chi tiết**; bấm lại (nút đổi thành **Thu gọn**) thì đóng.
+- Trước đây tool tự mở bảng của bài vừa Lưu link. Đã bỏ việc tự mở này.
+- Lịch sử vốn không hiện bảng Set; đã kiểm lại trên bản sao dữ liệu thật (DRY_RUN): mỗi bài 1 dòng.
+- Test `test_schedule_time` test 8 + ui_trim / history_ui / links PASS.
+
+## Giao diện co giãn (responsive) (09/12/2026, v0.7.9)
+- Khối chính co theo cửa sổ (bỏ max-width 1200px, menu trái rộng `clamp(200px,18vw,250px)`, lề/chữ dùng `clamp`), không còn tràn/cuộn ngang toàn trang.
+- ≤ 860px: menu trái thu thành cột icon (📄 ⏱ 📜 ⚙, rê chuột hiện tên), ẩn tên app và chữ "Sức khỏe"; thanh trên tự xuống dòng, nội dung bám theo chiều cao thanh trên.
+- ≤ 1100px / ≤ 900px: ẩn cột phụ (post_id, Comment · AI, Buổi, Hết hạn token, Via, Set / link). Xem đủ thông tin qua "Xem chi tiết" hoặc bấm vào dòng.
+- ≤ 640px: mỗi dòng bảng thành 1 khối tự xuống dòng; ô nhập link, caption, nút Lưu link, Đăng ngay, Lưu giờ chiếm cả dòng.
+- Bảng Nhập link: ô giờ + Lưu giờ và nhóm nút tự xuống dòng; cột Set / link cắt "…" theo bề rộng.
+- Kiểm trên bản sao dữ liệu thật (DRY_RUN) ở 1440, 1280, 1024, 820, 600, 400, 360px: cả 4 màn (mở hết các khối), trang không tràn ngang, không nút/ô nào bị đẩy ra ngoài khung.
+- **Chưa kiểm**: kéo cửa sổ app Electron thật (chỉ kiểm bằng giả lập kích thước trong trình duyệt nội bộ).
+
+## Meta App ID + App Secret riêng cho từng via (09/12/2026, v0.8.0)
+- Bỏ ô **Meta App ID** ở Cài đặt chung (không còn trong `EDITABLE_SETTINGS`).
+- Mỗi dòng via ở Cài đặt › Token theo via có: ô Meta App ID, ô App Secret (password, không hiện lại), nút **Lưu app**, nút Thêm token via này (khóa tới khi via có đủ App ID + Secret).
+- Lưu ở `config/via_apps.json` theo via_id. Secret không log, không trả về giao diện, được che khi Gửi Log. File nằm trong .gitignore và bị chặn khi đóng gói.
+- **Lưu app**: tool hỏi Meta App Access Token (`grant_type=client_credentials`, tài liệu "App Access Tokens") để kiểm App ID và Secret có khớp. Sai (vd 400 "Error validating client secret") thì báo ở đúng via đó và không lưu. Để trống Secret thì giữ secret cũ (cùng App ID).
+- Đổi token (`auth._run`): dùng App ID + Secret của chính via cho cả bước đổi token dài hạn và debug_token. Via thiếu app hoặc sai app thì chỉ via đó báo lỗi; Page/token của via khác giữ nguyên.
+- Nâng cấp: lần đầu chạy bản mới, các via đã có được chép sẵn App ID chung + `meta_app_secret.txt` cũ, để không ngừng đăng. Via thêm sau phải nhập app riêng.
+- Test: `tests/test_via_apps.py` 7 PASS (Meta giả lập):
+  - 2 via với 2 app khác nhau: đổi token cả 2 thành công, mỗi via gọi đúng app của mình, mỗi via chỉ nhận Page của mình;
+  - secret sai bị từ chối và chỉ via đó lỗi;
+  - token tạo bằng app khác thì báo rõ;
+  - nâng cấp 1 lần; xóa via thì xóa app; che secret trong log.
+- test_auth / test_vias sửa theo app riêng. Toàn bộ suite PASS, kể cả phase5 19.
+- **Chưa kiểm**: đổi token thật với 2 app Meta thật (cần chủ shop nhập App ID/Secret và User token thật).
+
+## Bỏ Sức khỏe hệ thống + Sao lưu & khôi phục (09/12/2026, v0.8.1)
+- Giao diện: xóa khối **Sức khỏe hệ thống**, khối **Sao lưu & khôi phục**, đèn "Sức khỏe" trên thanh trên cùng, cùng toàn bộ JS (`loadHealth`, `loadBackups`, Sao lưu ngay, Khôi phục bản này). Màn Cài đặt chỉ còn Token theo via + Cài đặt chung.
+- Code: xóa endpoint `/api/health`, `/api/health/run`, `/api/backups`, `/api/backups/now`, `/api/backups/restore`, trường `health_level` trong `/api/status`, hàm `backup.list_backups` / `backup.restore` (khôi phục tay).
+- **Giữ lại (chạy ngầm, không có giao diện):**
+  - tự sao lưu DB 1 bản/ngày + snapshot quanh bài đăng thật, để tự phục hồi khi DB hỏng do mất điện;
+  - bản sao trước mỗi lần Cập nhật;
+  - kiểm tra chặn đăng thật khi mất Drive / ổ đĩa < 2 GB / SQLite lỗi;
+  - kiểm token trước khi xếp lịch.
+- Kiểm trên bản sao dữ liệu thật (DRY_RUN): Cài đặt chỉ có 2 khối, không còn chữ Sức khỏe / Sao lưu ở đâu, `/api/health` và `/api/backups` trả 404, 4 màn mở không lỗi.
+- Test: ui_trim thêm test bỏ hẳn; history_ui (9 khối); phase5 sửa test sao lưu. Toàn bộ suite PASS, kể cả phase5 19.
+
+## Bản chốt gộp 10/12/2026 (v0.8.2) - đối chiếu 10 mục
+| Mục | Trạng thái |
+|---|---|
+| 1. Desktop app | Đã có từ trước:<br>• Electron 1 cửa sổ có icon, tắt cửa sổ là tắt server;<br>• khay hệ thống Mở app / Dừng lịch / Thoát;<br>• lỗi khởi động hiện hộp lỗi + logs/app.log;<br>• Setup có shortcut Desktop + Start Menu, tùy chọn chạy cùng Windows, cập nhật giữ dữ liệu. |
+| 2. Bỏ txt, nhập link Set + caption tay | Đã có:<br>• tách Set;<br>• caption sửa tay, đếm 150 ký tự;<br>• dòng link ở CUỐI caption, ĐẦU comment;<br>• thiếu link thì Chờ link. |
+| 3. Tên thẻ "Link mua giảm 20%" | **Không làm được qua API.** Graph API đăng Reel không có trường đặt tên thẻ; nút Tùy chỉnh chỉ có trên giao diện Facebook, và không dùng giả lập trình duyệt. Log `LINK_LABEL` nay ghi rõ "thẻ link KHÔNG đổi được tên", giữ dòng chữ ở cuối caption + đầu comment. **Chưa kiểm trên Reel thật.** |
+| 4. Botcake theo Page | Đã có:<br>• key theo page_id;<br>• kiểm bằng GET keywords;<br>• client chỉ dùng keywords / keywords/create / keywords/update.<br>Mới:<br>• thanh trái hiện "x/y Page có key" (bỏ chữ "đã kiểm chứng" cũ);<br>• nhãn trạng thái "Chờ điền Botcake".<br>**Chưa nối tự tạo keyword + flow sau khi đăng**, vì:<br>• tài liệu không có endpoint tạo flow;<br>• chưa thử được body tạo keyword (chưa có key Her Daily Look trong tool).<br>Vẫn xuất `botcake_pack_<page>_<mã>.xlsx`. |
+| 5. LOG / MANIFEST URL | Mới, không tự bịa URL. Host là server trong app (127.0.0.1:<port>, thư mục support_server/). Mỗi lần mở app kiểm chứng:<br>• GET manifest 200 + hợp lệ (version/url/sha256);<br>• POST log 200 + biên nhận (`x-support-check`, không lưu).<br>Đạt mới điền; không đạt thì để trống, nút báo "Chưa có server…". Gọi thẳng không qua proxy, thử lại 5 lần. Kiểm trên bản sao: không có manifest thì trống + báo chưa có server; có manifest thì điền cả 2 + Cập nhật đọc được. |
+| 6. App ID theo via | Đã có (0.8.0). Mới: **bỏ file config/meta_app_secret.txt chung**: chép sang via đã có rồi xóa file; Gửi Log không còn đọc file đó. |
+| 7. Đăng ngay + hẹn giờ | Đã có (0.7.7). |
+| 8. Giao diện gọn + responsive | Đã có (0.7.4 → 0.8.1). |
+| 9. Comment | Giữ nguyên: tự đăng comment đầu, PIN_AUTO_DONE, không ghim tay. |
+| 10. GitHub | Commit + push main sau khi kiểm .gitignore (xem bên dưới). |
+
+Test: toàn bộ suite PASS, kể cả phase5 19.
+
+**Chưa kiểm (cần chủ shop, có đăng công khai):**
+- đổi token 2 via thật;
+- đăng Reel thật mỗi via;
+- thẻ link;
+- keyword Botcake thật.

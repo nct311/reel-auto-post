@@ -153,6 +153,15 @@ def list_for_day(day: str) -> dict[str, Any]:
     codes = [f"{d.day}.{d.month}.{s}" for s in (1, 2)]
     saved = db.links_for_codes(codes)
     plan = {(r["page_folder"], r["session"]): r for r in db.plan_for_day(day)}
+    by_code: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for j in db.list_jobs():
+        if j["code"] in codes:
+            by_code.setdefault((j["page_folder"], j["code"]), []).append(j)
+    from . import scheduler
+    if not plan:   # ngày chưa lập lịch: hiện giờ dự kiến (không lưu) - đã gồm giờ hẹn riêng
+        preview_plan = {(r["page_folder"], r["session"]): r for r in scheduler.compute_plan(d.replace(tzinfo=db.VN_TZ))}
+    else:
+        preview_plan = {}
     rows = []
     for p in pages:
         for s in [x for x in (p.get("slots") or [1, 2]) if x in (1, 2)]:
@@ -160,19 +169,32 @@ def list_for_day(day: str) -> dict[str, Any]:
             lk = saved.get((p["drive_folder"], code))
             pr = plan.get((p["drive_folder"], s)) or {}
             job = db.get_job(pr["job_id"]) if pr.get("job_id") else None
+            if not job:   # bài tạo bằng Đăng ngay / Tạo bài tay khi chưa có lịch ngày đó
+                job = next((j for j in by_code.get((p["drive_folder"], code), [])
+                            if j["status"] in pub.ACTIVE_STATES + (pub.SIMULATED,)), None)
+            at = pr.get("planned_at") or (preview_plan.get((p["drive_folder"], s)) or {}).get("planned_at") or ""
             if job:   # đã tạo bài: hiện đúng trạng thái bài, không còn là "Chờ link"
                 status, done = pub.STATUS_LABEL.get(job["status"], job["status"]), True
+                if job["status"] == pub.QUEUED:   # đã tới giờ -> Đang đăng; chưa tới -> Đã hẹn giờ
+                    status = "Đang đăng" if job["run_at"] <= pub._fmt(pub._now()) else f"Đã hẹn {job['run_at'][11:16]}"
             elif pr.get("status") == "ALREADY_POSTED":
                 status, done = "Đã đăng", True
             else:
                 status, done = (READY_LABEL if lk else WAIT), False
             row = {"page_folder": p["drive_folder"], "page_name": p.get("page_name", p["drive_folder"]),
-                   "session": s, "code": code, "planned_at": (pr.get("planned_at") or "")[11:16],
+                   "session": s, "code": code, "planned_at": at[11:16], "planned_full": at,
+                   "custom_time": "Giờ hẹn riêng" in (pr.get("note") or "") or bool(
+                       (preview_plan.get((p["drive_folder"], s)) or {}).get("note", "").endswith("Giờ hẹn riêng.")),
+                   "job_status": job["status"] if job else "",
                    "plan_status": pr.get("status") or "", "url": lk["url"] if lk else "",
                    "product_name": lk["product_name"] if lk else "", "name_note": lk["name_note"] if lk else "",
                    "status": status, "done": done}
             if lk:
                 row.update(preview(p, code, lk))
+            js = row["job_status"]
+            open_job = js in (pub.QUEUED, pub.RETRY_WAIT)
+            row["can_reschedule"] = (not job or open_job) and pr.get("status") != "ALREADY_POSTED"
+            row["can_post_now"] = bool(lk) and bool(row.get("caption_ok")) and row["can_reschedule"]
             rows.append(row)
     return {"day": day, "rows": rows, "waiting": sum(1 for r in rows if r["status"] == WAIT),
             "ready": sum(1 for r in rows if r["status"] == READY_LABEL)}

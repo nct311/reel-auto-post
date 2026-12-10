@@ -1,10 +1,11 @@
 """Caption + comment link tự sinh từ link Shopee nhập trong tool (mục 7, FR-11, FR-15).
 
-Caption đăng lên Meta:
-    Link mua giảm 20%: <link chính>                      <- DÒNG ĐẦU TIÊN, tính NGOÀI 150 ký tự
+Caption đăng lên Meta (chủ shop chốt 09/12/2026: dòng link xuống CUỐI caption):
     <câu mở đầu>                                        ┐
     👇 Đủ link ở bình luận                               ├ caption chính: dưới 150 ký tự, đúng 6 hashtag
     #ShopeeVN #ShopeeFinds #ShopeeHaul #<3 hashtag danh mục> ┘
+    Link mua giảm 20%: <link chính>                      <- DÒNG CUỐI, tính NGOÀI 150 ký tự
+Comment ghim vẫn giữ "Link mua giảm 20%: <link chính>" ở DÒNG ĐẦU.
 
 Tên hiển thị "Link mua giảm 20%": Graph API (Reels finish / comments) KHÔNG có trường đặt tên cho link;
 thẻ xem trước link do Facebook tự lấy tiêu đề từ trang Shopee (og:title) và tool không đổi được.
@@ -97,12 +98,25 @@ def _assemble(opening: str, tags: list[str]) -> str:
 
 
 def _with_link(main: str, link: str) -> str:
-    """Dòng link chính đứng ĐẦU caption, trên 1 dòng riêng, tính ngoài 150 ký tự."""
-    return f"{link_line(link)}\n{main}"
+    """Dòng link chính ở CUỐI caption (sau hashtag), trên 1 dòng riêng, tính ngoài 150 ký tự."""
+    return f"{main}\n{link_line(link)}"
+
+
+def link_last(text: str) -> str:
+    """Caption: bảo đảm dòng "Link mua giảm 20%: ..." là dòng CUỐI (bài tạo trước 09/12 để dòng này ở đầu)."""
+    lines = (text or "").split("\n")
+    for i, ln in enumerate(lines):
+        if ln.startswith(LINK_LABEL + ":"):
+            return "\n".join(lines[:i] + lines[i + 1:] + [ln]) if i != len(lines) - 1 else text
+    return text
+
+
+def last_line_ok(text: str, link: str) -> bool:
+    return (text or "").rsplit("\n", 1)[-1] == link_line(link)
 
 
 def link_first(text: str) -> str:
-    """Bảo đảm dòng "Link mua giảm 20%: ..." là dòng đầu (bài tạo trước 08/12 để dòng này ở cuối)."""
+    """Comment ghim: bảo đảm dòng "Link mua giảm 20%: ..." là dòng đầu."""
     lines = (text or "").split("\n")
     for i, ln in enumerate(lines):
         if ln.startswith(LINK_LABEL + ":"):

@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import config as cfg
-from . import (auth, backup, botcake, botcake_api, content, db, health, library, logsend, match_service, publisher, support_server,
+from . import (auth, botcake, botcake_api, content, db, health, library, logsend, match_service, publisher, support_server,
                links, recovery, report, scheduler, updater)
 from .logs import log
 from .scanner import scanner
@@ -52,13 +52,18 @@ def favicon():
     return FileResponse(STATIC / "logo.svg", media_type="image/svg+xml")
 
 
+def _botcake_key_count() -> dict[str, int]:
+    """Botcake theo từng Page: bao nhiêu Page đang bật có key Public API (không trả key)."""
+    pids = [str(p.get("page_id") or "") for p in cfg.load_pages() if p.get("enabled")]
+    return {"pages": len(pids), "with_key": sum(1 for pid in pids if pid and botcake_api.key_for(pid))}
+
+
 @app.get("/api/status")
 def status():
     s = cfg.load_settings()
     return {"version": s["app_version"], "dry_run": bool(s["dry_run"]), "timezone": s["timezone"],
             "phase": 6, "update": _upd_brief(), "first_run_completed": db.first_run_completed(),
-            "health_level": db.get_state("health_level") or "UNKNOWN",
-            "scheduler_locked": scheduler.locked_reason(), "stopped": publisher.is_stopped(), "botcake_mode": s["botcake_mode"], "botcake_verified": bool(s["botcake_verified"]),
+            "scheduler_locked": scheduler.locked_reason(), "stopped": publisher.is_stopped(), "botcake_keys": _botcake_key_count(),
             "code_stale": code_stale()}
 
 
@@ -75,6 +80,12 @@ def auth_exchange(body: dict[str, Any] = Body(...)):
 @app.post("/api/vias/add")
 def vias_add(body: dict[str, Any] = Body(...)):
     return auth.add_via(str(body.get("name") or ""))
+
+
+@app.post("/api/vias/app")
+def vias_app(body: dict[str, Any] = Body(...)):
+    """Lưu Meta App ID + App Secret riêng của 1 via (secret không bao giờ trả lại giao diện)."""
+    return auth.set_via_app(str(body.get("id") or ""), str(body.get("app_id") or ""), str(body.get("app_secret") or ""))
 
 
 @app.post("/api/vias/rename")
@@ -273,6 +284,8 @@ def _local_only(request: Request) -> None:
 @app.post("/support/logs")
 async def support_logs(request: Request):
     _local_only(request)
+    if request.headers.get(support_server.CHECK_HEADER) == "1":   # kiểm chứng URL lúc khởi động: không lưu gì
+        return {"receipt": "CHECK-OK"}
     code, body = support_server.save_log(await request.body(), {k.lower(): v for k, v in request.headers.items()})
     if code != 200:
         raise HTTPException(code, body["error"])
@@ -515,16 +528,6 @@ def update_dismiss():
     return {"ok": True}
 
 
-@app.get("/api/health")
-def health_get():
-    return health.last_result() or health.run_checks()
-
-
-@app.post("/api/health/run")
-def health_run():
-    return health.run_checks()
-
-
 @app.get("/api/plan")
 def plan_get(day: str = ""):
     day = day or match_service.today_vn().strftime("%Y-%m-%d")
@@ -540,6 +543,27 @@ def scheduler_run():
 @app.get("/api/report")
 def report_get(day: str = ""):
     return report.daily(day or match_service.today_vn().strftime("%Y-%m-%d"))
+
+
+@app.post("/api/schedule/time")
+def schedule_time(body: dict[str, Any] = Body(...)):
+    from datetime import datetime as _dt
+    try:
+        when = _dt.strptime(str(body.get("at") or "").replace("T", " ")[:16], "%Y-%m-%d %H:%M")
+    except ValueError:
+        raise HTTPException(400, "Giờ hẹn phải dạng ngày + giờ, vd 2026-12-09 15:30.")
+    r = scheduler.set_time(str(body.get("page_folder") or ""), str(body.get("code") or ""), when)
+    if not r["ok"]:
+        raise HTTPException(400, r["message"])
+    return r
+
+
+@app.post("/api/schedule/post-now")
+def schedule_post_now(body: dict[str, Any] = Body(...)):
+    r = scheduler.post_now(str(body.get("page_folder") or ""), str(body.get("code") or ""))
+    if not r["ok"]:
+        raise HTTPException(400, r["message"])
+    return r
 
 
 @app.post("/api/plan/retry")
@@ -568,31 +592,6 @@ def posted_get(day: str = "", page: str = ""):
     return report.posted(day=day, page=page)
 
 
-@app.get("/api/backups")
-def backups_get():
-    return {"rows": backup.list_backups(), "last_backup_at": db.get_state("last_backup_at")}
-
-
-@app.post("/api/backups/now")
-def backups_now():
-    r = backup.backup_daily(force=True)
-    if not r["ok"]:
-        raise HTTPException(500, r["message"])
-    return r
-
-
-@app.post("/api/backups/restore")
-def backups_restore(body: dict[str, Any] = Body(...)):
-    if str(body.get("confirm", "")).strip().upper() != "KHOI PHUC":
-        raise HTTPException(400, "Gõ đúng KHOI PHUC để xác nhận.")
-    if publisher.publisher.current:
-        raise HTTPException(409, "Đang đăng 1 bài - chờ xong rồi khôi phục.")
-    r = backup.restore(str(body.get("id", "")))
-    if not r["ok"]:
-        raise HTTPException(400, r["message"])
-    return r
-
-
 @app.get("/api/recovery")
 def recovery_get():
     return {"banner": recovery.banner()}
@@ -604,7 +603,7 @@ def recovery_dismiss():
     return {"ok": True}
 
 
-EDITABLE_SETTINGS = {"meta_app_id", "graph_version", "drive_remote", "drive_path", "scan_interval_min",
+EDITABLE_SETTINGS = {"graph_version", "drive_remote", "drive_path", "scan_interval_min",
                      "ai_label_param",
                      "time_windows", "auto_send_log_on_error"}
 
@@ -677,7 +676,8 @@ def run() -> None:
     log.info("APP_START v%s %s boot=%s", updater.VERSION, url, bool(os.environ.get("RAP_BOOT")))
     _install_crash_hooks()
     try:
-        support_server.ensure_urls()   # LOG_UPLOAD_URL / UPDATE_MANIFEST_URL tự điền, trỏ về server trong app
+        support_server.verify_when_up(port)   # kiểm chứng lại mỗi lần mở: GET manifest 200 + hợp lệ / POST log 200 + biên nhận;
+                                              # không đạt -> để trống (chỉ ghi config khi kết quả khác trước)
     except Exception as e:  # noqa: BLE001 - không chặn app mở
         log.warning("SUPPORT_URLS_FAIL %s", type(e).__name__)
     rep_ = recovery.startup()  # Luồng 7: khôi phục TRƯỚC khi lịch / đăng chạy (xóa luôn file tạm cũ)

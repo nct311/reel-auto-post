@@ -352,7 +352,7 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         db.update_job(job["id"], caption=v["caption"], comment=v["comment"], txt_hash=v["txt_hash"])
         db.add_event(job["id"], job["status"], job["step"],
                      "Link đã đổi - cập nhật caption/comment theo link mới" if v["txt_hash"] != job["txt_hash"]
-                     else "Cập nhật caption theo mẫu mới (dòng đầu: Link mua giảm 20%)")
+                     else "Cập nhật caption theo mẫu mới (dòng cuối: Link mua giảm 20%)")
         job.update(caption=v["caption"], comment=v["comment"], txt_hash=v["txt_hash"])
 
     page_id = str(page.get("page_id") or "")
@@ -430,9 +430,10 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         _check_stop(job)
         # Checkpoint TRƯỚC khi gọi finish: từ đây Reel có thể đã lên Page.
         _set(job, POSTING, step="FINISH_SENT", msg="Gửi finish (đăng Reel)")
-        cap = caption_mod.link_first(job["caption"])
-        log.info("LINK_LABEL job=%s dòng đầu caption=%r - chỉ là dòng chữ; thẻ xem trước link do Facebook "
-                 "lấy từ Shopee, tool KHÔNG đổi tên thẻ đó", job["id"], cap.split("\n", 1)[0][:120])
+        cap = caption_mod.link_last(job["caption"])   # dòng "Link mua giảm 20%" ở CUỐI caption (chốt 09/12/2026)
+        log.info("LINK_LABEL job=%s dòng cuối caption=%r - thẻ link KHÔNG đổi được tên thành 'Link mua giảm 20%%' "
+                 "(Graph API đăng Reel không có trường đặt tên thẻ, nút Tùy chỉnh chỉ có trên giao diện Facebook); "
+                 "chỉ có dòng chữ ở cuối caption + đầu comment", job["id"], cap.rsplit("\n", 1)[-1][:120])
         meta.reels_finish(page_id, st["video_id"], token, version, cap, timeout,
                           ai_label=bool(s.get("ai_label_param", True)))
         _set(job, POSTING, step="FINISHED", msg="finish xong - Meta nhận đăng")

@@ -302,18 +302,15 @@ def test_corrupt_db_restored_from_snapshot():
 
 
 # ---------------- sao lưu (FR-30) ----------------
-def test_backup_keep_7_and_restore_after_data_loss():
+def test_backup_keep_7_auto_daily():
+    """Tự sao lưu ngầm vẫn chạy (khôi phục tay trên giao diện đã bỏ 09/12/2026; bản tốt dùng cho tự phục hồi DB hỏng)."""
     reset()
     db.record_posted({"clip_id": "c1", "page_folder": "p", "clip_name": "a", "code": "1.1.1", "id": "j"}, "p1")
     for i in range(9):
         (backup._dir("daily") / f"app_2026110{i}.db").write_bytes(Path(db.DB_PATH).read_bytes())
     r = backup.backup_daily(force=True)
     assert r["ok"] and len(list(backup._dir("daily").glob("*.db"))) == 7
-    db._q("DELETE FROM post_history")
-    assert not db.history_exists("c1")
-    rr = backup.restore(f"daily/{r['file']}")
-    assert rr["ok"] and db.history_exists("c1")
-    assert list(backup._dir("before_restore").glob("*.db"))  # bản hiện tại được sao lưu trước khi ghi đè
+    assert not hasattr(backup, "restore") and not hasattr(backup, "list_backups")
     (backup._dir("workflow") / "snap_99999999_000000_0.db.part").write_bytes(b"partial")
     assert backup.last_good_snapshot() is None or not backup.last_good_snapshot().name.endswith(".part")
 

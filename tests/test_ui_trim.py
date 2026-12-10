@@ -16,10 +16,10 @@ def _titles(v):
 
 
 def test_menu_and_blocks_exact():
-    assert re.findall(r'<a href="#(\w+)" data-v="\w+"[^>]*>([^<]+)</a>', UI) == [
+    assert re.findall(r'<a href="#(\w+)" data-v="\w+"[^>]*>.*?<span class="nl">([^<]+)</span></a>', UI) == [
         ("pages", "Quản lý Page"), ("queue", "Hàng chờ Đăng"), ("history", "Lịch sử"), ("settings", "Cài đặt")]
     assert _titles("history") == ["Bài đăng thành công", "Tất cả bài"], _titles("history")
-    assert _titles("settings") == ["Token theo via", "Sức khỏe hệ thống", "Cài đặt chung", "Sao lưu &amp; khôi phục"], _titles("settings")
+    assert _titles("settings") == ["Token theo via", "Cài đặt chung"], _titles("settings")
 
 
 def test_removed_parts_gone_everywhere():
@@ -39,7 +39,7 @@ def test_removed_endpoints_gone_and_rest_alive():
     for gone in ("/api/phase0", "/api/logs", "/api/resources", "/api/test/drive", "/api/test/tokens",
                  "/api/pages/import-drive", "/api/parse-txt"):
         assert gone not in paths, gone
-    for keep in ("/api/links", "/api/auth/status", "/api/jobs/enqueue", "/api/health", "/api/backups", "/api/posted"):
+    for keep in ("/api/links", "/api/auth/status", "/api/jobs/enqueue", "/api/posted"):
         assert keep in paths, keep
 
 
@@ -58,9 +58,33 @@ def test_general_settings_have_no_botcake_fields():
         assert f"'#{k}'" not in UI and f"'{k}'" not in UI, k
     from app.main import EDITABLE_SETTINGS
     assert not {"botcake_verified", "botcake_channel", "botcake_verify_note"} & EDITABLE_SETTINGS
-    for k in ("meta_app_id", "graph_version", "drive_remote", "drive_path", "scan_interval_min",
+    for k in ("graph_version", "drive_remote", "drive_path", "scan_interval_min",
               "time_windows", "auto_send_log_on_error", "ai_label_param"):
         assert k in EDITABLE_SETTINGS, k
+
+
+def test_responsive_layout():
+    """Giao diện co giãn: menu thu thành icon khi hẹp, ẩn cột phụ, bảng/ô nhập tự xuống dòng, không bề rộng cố định cho khối chính."""
+    assert "@media (max-width:860px)" in UI and ".nav .nl{display:none}" in UI        # menu chỉ còn icon
+    assert UI.count('class="ni"') == 4 and UI.count('class="nl"') == 4
+    assert "@media (max-width:1100px)" in UI and "@media (max-width:640px)" in UI     # ẩn cột phụ / bảng thành khối
+    assert "--side-w:clamp(" in UI and "max-width:1200px}" not in UI.split("Responsive (09/12/2026)")[1]
+    assert "html,body{overflow-x:hidden}" in UI and "ResizeObserver" in UI
+    assert '<td style="white-space:nowrap">' not in UI and 'style="width:185px' not in UI
+    assert 'class="cAt"' in UI and 'class="cAct"' in UI and "data-lkdetail" in UI
+
+
+def test_health_and_backup_sections_removed():
+    """09/12/2026: bỏ hẳn Sức khỏe hệ thống + Sao lưu & khôi phục (giao diện, nút, endpoint, đèn sức khỏe trên thanh trên)."""
+    for w in ("Sức khỏe", "Sao lưu", "khôi phục bản", "KHOI PHUC", "healthPill", "healthRows", "btnHealth", "loadHealth",
+              "backupCard", "btnBackupNow", "bkSel", "btnRestore", "loadBackups", 'data-fold="health"', 'data-fold="backup"',
+              "/api/health", "/api/backups", "health_level"):
+        assert w not in UI, w
+    from app.main import app as fa
+    paths = {r.path for r in fa.routes}
+    assert not {p for p in paths if p.startswith("/api/health") or p.startswith("/api/backups")}, paths
+    from app import backup
+    assert not hasattr(backup, "restore") and not hasattr(backup, "list_backups")
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ const bad = [];
   for (const n of fs.readdirSync(d)) {
     const p = path.join(d, n);
     if (fs.statSync(p).isDirectory()) walk(p);
-    else if (/^(page_tokens\.json|botcake_tokens\.json|meta_app_secret\.txt|settings\.yaml|pages\.yaml|app\.db.*)$/.test(n)) bad.push(p);
+    else if (/^(page_tokens\.json|botcake_tokens\.json|via_apps\.json|meta_app_secret\.txt|settings\.yaml|pages\.yaml|app\.db.*)$/.test(n)) bad.push(p);
   }
 })(OUT);
 if (bad.length) throw new Error('Không được đóng gói: ' + bad.join(', '));

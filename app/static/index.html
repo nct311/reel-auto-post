@@ -67,9 +67,7 @@
   .dlg.hidden{display:none}
   .dlg-box{background:#fff;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.25);padding:20px 22px;max-width:520px;width:100%}
   .dlg-box h2{margin-top:0}
-  @media (max-width:860px){.side{position:sticky;top:56px;z-index:5;width:auto;bottom:auto;padding:6px 8px;border-right:0;border-bottom:1px solid var(--line);margin-top:56px}
-    .side .station{display:none} .nav{display:flex;gap:4px;overflow-x:auto} .nav a{white-space:nowrap;padding:8px 10px;margin:0}
-    main{margin:0;padding:16px 12px}.stats,.grid2{grid-template-columns:1fr}}
+  @media (max-width:640px){.stats{grid-template-columns:1fr}}
   .histWrap{height:420px;overflow:auto;border:1px solid var(--line);border-radius:6px}
   /* màn Lịch sử: chiều cao cố định, khung xương khi chờ dữ liệu - không để trang nhảy */
   .sk td{height:38px}
@@ -111,13 +109,86 @@
   .prob.open .pd{display:block} .prob.open .pt{white-space:normal}
   .probList{max-height:220px;overflow:auto}
   .nw{white-space:nowrap}
+  /* ===== Responsive (09/12/2026): co giãn theo cửa sổ, không tràn ngang ===== */
+  :root{--top-h:56px;--side-w:clamp(200px,18vw,250px)}
+  html,body{overflow-x:hidden}
+  body{font-size:clamp(13px,.25vw + 12px,15px)}
+  .top{height:auto;min-height:56px;flex-wrap:wrap;row-gap:6px;padding:6px clamp(8px,2vw,16px)}
+  .top button{min-height:34px;padding:0 clamp(8px,1.2vw,14px)}
+  .brand{min-width:0} .brand-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .side{top:var(--top-h);width:var(--side-w);overflow-y:auto}
+  .nav a{display:flex;align-items:center;gap:10px;min-width:0}
+  .nav .ni{flex:0 0 22px;text-align:center;font-size:17px;line-height:1}
+  .nav .nl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  main{margin:var(--top-h) 0 0 var(--side-w);padding:clamp(10px,2vw,24px);max-width:none;width:auto;min-width:0;overflow-wrap:break-word}
+  main > *, section > *{max-width:1500px}
+  .grid2{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
+  .row > input,.row > select{min-width:0;max-width:100%}
+  .todayRow{flex-wrap:wrap}
+  .stats3{flex-wrap:wrap;flex:1 1 auto;min-width:0}
+  .stats3 .stat{min-width:0;flex:1 1 90px}
+  td{overflow-wrap:anywhere}
+  td:nth-child(1),td:nth-child(2){min-width:0}
+  .scroll,.histWrap{overflow-x:hidden}
+  .scroll table,.histWrap table{table-layout:auto}
+  .toast{max-width:min(420px,calc(100vw - 40px))}
+  td .badge{white-space:normal}
+  .atw,.actw{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+  .atw .inp{flex:1 1 150px}
+  .cSet{max-width:0;width:28%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cAct{width:1%}
+  .actw button{white-space:nowrap}
+  .err1{max-width:min(340px,40vw)}
+
+  /* cửa sổ vừa: ẩn cột phụ (xem đủ ở Xem chi tiết / bấm vào dòng) */
+  @media (max-width:1100px){
+    #tJobs th:nth-child(5),#tJobs td:nth-child(5),
+    #tOk th:nth-child(4),#tOk td:nth-child(4),
+    #tHist th:nth-child(5),#tHist td:nth-child(5){display:none}
+    th[style*="width"]{width:auto!important}
+  }
+  @media (max-width:900px){
+    #tLinks th:nth-child(5),#tLinks td:nth-child(5):not([colspan]),
+    #tPlan th:nth-child(3),#tPlan td:nth-child(3),
+    #tVias th:nth-child(4),#tVias td:nth-child(4),
+    #tOk th:nth-child(5),#tOk td:nth-child(5),
+    #tPages th:nth-child(2),#tPages td:nth-child(2){display:none}
+    td.nw{white-space:normal} td.nw > button,td.nw > input{margin:2px 0}
+  }
+  /* cửa sổ hẹp: menu trái thu thành icon */
+  @media (max-width:860px){
+    :root{--side-w:58px}
+    .side{position:fixed;top:var(--top-h);bottom:0;width:var(--side-w);padding:10px 6px;border-right:1px solid var(--line);border-bottom:0;margin:0}
+    .nav{display:block} .nav a{justify-content:center;padding:10px 0;margin-bottom:4px}
+    .nav .nl{display:none} .nav .ni{font-size:20px}
+    .side .station{display:none}
+    main{margin:var(--top-h) 0 0 var(--side-w);padding:10px}
+    .brand-t{display:none}
+  }
+  /* rất hẹp: mỗi dòng bảng thành 1 khối, ô tự xuống dòng - không cần cuộn ngang */
+  @media (max-width:640px){
+    .scroll table thead,.histWrap table thead{display:none}
+    .scroll table tr,.histWrap table tr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;border-bottom:1px solid var(--line);padding:6px 4px}
+    .scroll table tr.hidden,.histWrap table tr.hidden{display:none}
+    .scroll table td,.histWrap table td{border:0;padding:2px 4px;flex:0 1 auto;max-width:100%;white-space:normal}
+    .scroll table td button{margin:2px 0}
+    td.nw{white-space:normal}
+    .scroll table td[colspan],.histWrap table td[colspan]{flex:1 1 100%}
+    .scroll table td.cSet{max-width:100%;width:auto;flex:1 1 100%}
+    .scroll table td.cAct{width:auto;flex:1 1 100%}
+    .scroll table td.cAt{flex:1 1 100%}
+    .card{padding:12px}
+    .row > input,.row > select,.row > textarea{flex:1 1 100%;width:auto!important;min-width:0!important}
+    .row > button{flex:1 1 auto}
+    .top .pill{padding:3px 8px}
+    .fbtn{margin-left:0}
+  }
 </style>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><img src="/static/logo.svg" alt="">Reels Auto Poster</div>
+  <div class="brand"><img src="/static/logo.svg" alt=""><span class="brand-t">Reels Auto Poster</span></div>
   <span id="modePill" class="pill dry">DRY_RUN đang BẬT</span>
-  <a class="pill" id="healthPill" href="#settings" style="background:var(--bg);text-decoration:none;color:inherit" title="Đèn sức khỏe - bấm để xem chi tiết"><span class="dot" id="healthDot"></span><span id="healthText">Sức khỏe</span></a>
   <button class="btn-secondary" data-logsend title="Đóng gói log 7 ngày (đã che bí mật) và gửi cho Antigravity">Gửi Log</button>
   <button class="btn-secondary" data-upd id="verBtn" style="position:relative" title="Kiểm tra và cài bản mới">Cập nhật</button>
   <button class="btn-danger" id="btnStop" title="Dừng ngay việc đăng: bài đang chờ giữ nguyên trong hàng chờ">Dừng khẩn cấp</button>
@@ -125,10 +196,10 @@
 
 <nav class="side">
   <div class="nav">
-    <a href="#pages" data-v="pages" class="on">Quản lý Page</a>
-    <a href="#queue" data-v="queue">Hàng chờ Đăng</a>
-    <a href="#history" data-v="history">Lịch sử</a>
-    <a href="#settings" data-v="settings">Cài đặt</a>
+    <a href="#pages" data-v="pages" class="on" title="Quản lý Page"><span class="ni" aria-hidden="true">📄</span><span class="nl">Quản lý Page</span></a>
+    <a href="#queue" data-v="queue" title="Hàng chờ Đăng"><span class="ni" aria-hidden="true">⏱</span><span class="nl">Hàng chờ Đăng</span></a>
+    <a href="#history" data-v="history" title="Lịch sử"><span class="ni" aria-hidden="true">📜</span><span class="nl">Lịch sử</span></a>
+    <a href="#settings" data-v="settings" title="Cài đặt"><span class="ni" aria-hidden="true">⚙</span><span class="nl">Cài đặt</span></a>
   </div>
   <div class="station">
     <div>Lịch đăng: <b id="schedState">-</b></div>
@@ -144,8 +215,8 @@
 
   <!-- Tổng quan: luôn ở đầu mọi màn - 3 số + bài cần xử lý (chỉ hiện khi có lỗi thật) -->
   <div class="card today" id="todayCard">
-    <div class="row" style="flex-wrap:nowrap">
-      <b id="todayLbl" style="min-width:76px">Hôm nay</b>
+    <div class="row todayRow">
+      <b id="todayLbl">Hôm nay</b>
       <div class="stats3" id="rStats"><div class="stat"><b>-</b><span>Đã đăng</span></div><div class="stat"><b>-</b><span>Đang chờ</span></div><div class="stat"><b>-</b><span>Lỗi</span></div></div>
       <input type="date" id="rDay" class="inp" style="margin-left:auto" title="Xem ngày khác">
     </div>
@@ -167,7 +238,7 @@
         <button class="btn-primary" id="btnScan">Quét Drive</button><span class="muted small" id="scanInfo"></span></div>
       <div class="fb">
         <div class="small muted" id="scanWarn"></div>
-        <div class="scroll"><table>
+        <div class="scroll"><table id="tPages">
           <thead><tr><th>Page</th><th>Via</th><th>Token</th><th style="width:200px"></th></tr></thead>
           <tbody id="pageRows"><tr><td colspan="4" class="muted">Đang tải...</td></tr></tbody>
         </table></div>
@@ -257,10 +328,10 @@ Set 2:
         </div>
         <div class="row" style="margin-top:6px">
           <button class="btn-primary" id="lkSave">Lưu link</button>
-          <span class="small muted">Tool tự tách theo dòng Set 1/2/3 (tên trước dấu ":", link Shopee sau dấu ":"). Link đầu tiên của Set 1 là link chính: dòng đầu caption và comment luôn là "Link mua giảm 20%: link chính". Comment liệt kê đủ các Set đúng thứ tự đã dán.</span>
+          <span class="small muted">Tool tự tách theo dòng Set 1/2/3 (tên trước dấu ":", link Shopee sau dấu ":"). Link đầu tiên của Set 1 là link chính: dòng cuối caption và dòng đầu comment là "Link mua giảm 20%: link chính". Comment liệt kê đủ các Set đúng thứ tự đã dán.</span>
         </div>
         <div id="lkResult" style="margin-top:8px"></div>
-        <div class="scroll" style="margin-top:8px"><table>
+        <div class="scroll" style="margin-top:8px"><table id="tLinks">
           <thead><tr><th>Giờ</th><th>Page</th><th>Mã</th><th>Trạng thái</th><th>Set / link</th><th></th></tr></thead>
           <tbody id="lkRows"><tr><td colspan="6" class="muted">Đang tải...</td></tr></tbody>
         </table></div>
@@ -268,14 +339,14 @@ Set 2:
     </div>
     <div class="card" data-fold="plan">
       <div class="fh"><h2>Lịch đăng hôm nay <span class="cnt" id="planInfo"></span></h2></div>
-      <div class="fb"><div class="scroll"><table>
+      <div class="fb"><div class="scroll"><table id="tPlan">
         <thead><tr><th>Giờ</th><th>Page</th><th>Buổi</th><th>Lịch</th><th>Bài</th></tr></thead>
         <tbody id="planRows"><tr><td colspan="5" class="muted">Chưa có kế hoạch.</td></tr></tbody>
       </table></div></div>
     </div>
     <div class="card" data-fold="jobs">
       <div class="fh"><h2>Bài hôm nay <span class="cnt" id="jobInfo"></span></h2></div>
-      <div class="fb"><div class="scroll"><table class="jobT">
+      <div class="fb"><div class="scroll"><table class="jobT" id="tJobs">
         <thead><tr><th>Giờ</th><th>Page</th><th>Mã</th><th>Trạng thái</th><th>post_id</th><th></th></tr></thead>
         <tbody id="jobRows"><tr><td colspan="6" class="muted">Chưa có bài nào.</td></tr></tbody>
       </table></div></div>
@@ -291,7 +362,7 @@ Set 2:
           <select id="okPage" class="inp"><option value="">Tất cả Page</option></select>
           <input type="date" id="okDay" class="inp" title="Ngày đăng (để trống = mọi ngày)">
         </div>
-        <div class="scroll" id="okBody"><table>
+        <div class="scroll" id="okBody"><table id="tOk">
           <thead><tr><th>Giờ</th><th>Page</th><th>Mã</th><th>post_id</th><th>Comment · AI</th><th style="width:190px">Reel</th></tr></thead>
           <tbody id="okRows"></tbody></table></div>
       </div>
@@ -308,7 +379,7 @@ Set 2:
           <label class="small"><input type="checkbox" id="hUnposted" checked> Chưa đăng</label>
           <button class="btn-secondary" id="hDelAll" style="margin-left:auto">Xóa tất cả</button>
         </div>
-        <div class="histWrap"><table class="rowT">
+        <div class="histWrap"><table class="rowT" id="tHist">
           <thead><tr><th>Giờ</th><th>Page</th><th>Mã</th><th>Trạng thái</th><th>post_id</th><th style="width:150px"></th></tr></thead>
           <tbody id="histRows"></tbody>
         </table></div>
@@ -330,31 +401,24 @@ Set 2:
           <div class="row"><input type="password" id="authUserTok" autocomplete="off" placeholder="Dán User token của via này" style="flex:1;min-width:260px">
             <button class="btn-primary" id="btnAuthExchange">Đổi token</button><button class="btn-secondary" id="btnViaTokCancel">Hủy</button></div>
         </div>
-        <div class="scroll"><table>
-          <thead><tr><th>Via</th><th>Page đã lấy</th><th>Hết hạn token</th><th>Trạng thái</th><th style="width:260px"></th></tr></thead>
-          <tbody id="viaRows"><tr><td colspan="5" class="muted">Đang tải...</td></tr></tbody>
+        <div class="scroll"><table id="tVias">
+          <thead><tr><th>Via</th><th>Meta App ID · App Secret</th><th>Page đã lấy</th><th>Hết hạn token</th><th>Trạng thái</th><th style="width:260px"></th></tr></thead>
+          <tbody id="viaRows"><tr><td colspan="6" class="muted">Đang tải...</td></tr></tbody>
         </table></div>
         <div id="authResult" style="margin-top:10px"></div>
         <details style="margin-top:8px"><summary class="small">App ID, App Secret và cách tool đổi token</summary>
           <ol class="small" style="margin:6px 0 0;padding-left:18px">
-            <li>Meta App ID: ô <b>Meta App ID</b> trong mục Cài đặt chung.</li>
-            <li>App Secret: mở file <code id="authSecretFile">config/meta_app_secret.txt</code> trên máy này bằng Notepad, dán App Secret vào 1 dòng, lưu. <b>Không dán App Secret vào trình duyệt hay Graph API Explorer.</b></li>
+            <li>Mỗi via dùng <b>app riêng</b>: nhập Meta App ID + App Secret của app đó ở đúng dòng via rồi bấm <b>Lưu app</b>. Tool hỏi Meta xem 2 giá trị có khớp nhau không - sai thì báo lỗi ngay ở via đó và không lưu.</li>
+            <li>App Secret chỉ lưu trên máy này (config/via_apps.json), không hiện lại trên màn hình, không ghi vào log. Để trống ô App Secret khi bấm Lưu app = giữ secret đang có.</li>
+            <li>User token của via phải tạo trong Graph API Explorer với <b>đúng app của via đó</b>.</li>
             <li>Tool đổi User token sang token dài hạn, kiểm đủ 4 quyền, lấy token từng Page qua /me/accounts, kiểm chứng bằng debug_token (<code>expires_at = 0</code>, có <code>CREATE_CONTENT</code>). Chỉ thêm Page của via đó.</li>
           </ol></details>
-      </div>
-    </div>
-    <div class="card" data-fold="health" id="healthCard">
-      <div class="fh"><h2>Sức khỏe hệ thống <span class="cnt" id="healthAt"></span></h2></div>
-      <div class="fb">
-        <button class="btn-secondary" id="btnHealth">Kiểm tra ngay</button>
-        <div class="scroll" style="margin-top:8px"><table><tbody id="healthRows"></tbody></table></div>
       </div>
     </div>
     <div class="card" data-fold="settings">
       <div class="fh"><h2>Cài đặt chung</h2></div>
       <div class="fb">
         <div class="grid2">
-          <div><label class="f">Meta App ID</label><input type="text" id="meta_app_id"></div>
           <div><label class="f">Phiên bản Graph API</label><input type="text" id="graph_version"></div>
           <div><label class="f">Remote rclone</label><input type="text" id="drive_remote"></div>
           <div><label class="f">Đường dẫn trên Drive</label><input type="text" id="drive_path"></div>
@@ -375,16 +439,6 @@ Set 2:
             <button class="btn-secondary" id="btnDryOn">Bật lại DRY_RUN</button>
           </div>
         </div>
-      </div>
-    </div>
-    <div class="card" data-fold="backup" id="backupCard">
-      <div class="fh"><h2>Sao lưu &amp; khôi phục</h2></div>
-      <div class="fb">
-        <p class="small muted" style="margin-top:0">Tự sao lưu 1 bản/ngày (giữ 7 bản) + snapshot quanh mỗi bài đăng thật. Khôi phục sẽ sao lưu bản hiện tại trước.</p>
-        <div class="row"><button class="btn-secondary" id="btnBackupNow">Sao lưu ngay</button>
-          <select id="bkSel" class="inp" style="min-width:280px"></select>
-          <input type="text" id="bkConfirm" placeholder="Gõ KHOI PHUC" style="max-width:160px">
-          <button class="btn-danger" id="btnRestore">Khôi phục bản này</button></div>
       </div>
     </div>
   </section>
@@ -429,7 +483,6 @@ function show(v){
   if(v==='pages') loadPages();
   if(v==='queue') { initQueue(); loadPlan(); }
   if(v==='history') loadHistoryView();
-  if(v==='settings') { loadHealth(); loadBackups(); }
 }
 window.addEventListener('hashchange', () => show(location.hash.slice(1)||'pages'));
 
@@ -456,9 +509,6 @@ async function loadStatus(){
   } else ub.classList.add('hidden');
   $('#staleBanner').classList.toggle('hidden', !s.code_stale);
   $('#schedState').textContent = s.scheduler_locked ? 'KHÓA - ' + s.scheduler_locked : 'đang chạy';
-  const HC = {OK:['#31A24C','Ổn'], WARN:['#F7B928','Cần chú ý'], ERROR:['#E41E3F','Có lỗi'], UNKNOWN:['#65676B','Đang kiểm tra']};
-  const [col, txt] = HC[s.health_level] || HC.UNKNOWN;
-  $('#healthDot').style.background = col; $('#healthText').textContent = 'Sức khỏe: ' + txt;
   const b = (await api('/api/recovery')).banner, rb = $('#recoveryBanner');
   if(b){
     rb.classList.remove('hidden');
@@ -467,7 +517,7 @@ async function loadStatus(){
       + ` <button class="btn-secondary" id="btnRecOk" style="margin-left:8px">Đã xem</button>`;
     $('#btnRecOk').onclick = async () => { await api('/api/recovery/dismiss', {method:'POST'}); loadStatus(); };
   } else rb.classList.add('hidden');
-  $('#bcState').textContent = s.botcake_verified ? 'đã kiểm chứng' : 'chỉ xuất gói (chưa kiểm chứng)';
+  const bk = s.botcake_keys || {}; $('#bcState').textContent = `${bk.with_key||0}/${bk.pages||0} Page có key`;
 }
 
 // ---- Quản lý Page (Phase 1)
@@ -567,7 +617,7 @@ function renderPageTable(){
       <td><b>${esc(p.page_name)}</b>${p.page_id?'':' <span class="small" style="color:var(--red)">· chưa có page_id</span>'}${scanNote}</td>
       <td>${ti.via_name ? esc(ti.via_name) : '<span class="muted">—</span>'}</td>
       <td>${tok}</td>
-      <td style="white-space:nowrap"><button class="btn-secondary" data-cfg="${f}">Cài đặt</button>
+      <td class="nw"><button class="btn-secondary" data-cfg="${f}">Cài đặt</button>
         <button class="${on?'btn-secondary':'btn-primary'}" data-onoff="${f}" style="min-width:86px">${on?'Tắt đăng':'Bật đăng'}</button></td></tr>`;
   }).join('');
   document.querySelectorAll('[data-cfg]').forEach(b => b.onclick = () => openPageModal(b.dataset.cfg));
@@ -725,9 +775,7 @@ $('#btnFirstDone').onclick = e => {
 let viaTokFor = null;
 async function loadAuth(){
   const a = await api('/api/auth/status');
-  $('#authSecretFile').textContent = a.app_secret_file;
-  $('#authReq').innerHTML = (a.app_id_set ? '✓ Có Meta App ID' : '<span style="color:var(--red)">✗ Chưa nhập Meta App ID (mục Cài đặt bên dưới)</span>') + ' · '
-    + (a.app_secret_set ? '✓ Có App Secret trên máy (không hiển thị)' : `<span style="color:var(--red)">✗ Chưa có App Secret trong ${esc(a.app_secret_file)}</span>`);
+  $('#authReq').textContent = 'Mỗi via nhập Meta App ID + App Secret của app riêng (ô ở dòng via), bấm Lưu app, rồi mới Thêm token via này.';
   const LV = {OK:['b-green','Đang chạy'], WARN:['b-yellow','Cần chú ý'], ERROR:['b-red','Đã dừng']};
   $('#viaRows').innerHTML = a.vias.length ? a.vias.map(v => {
     const [cls, lab] = v.page_count ? LV[v.level] : ['b-grey','Chưa có token'];
@@ -737,13 +785,24 @@ async function loadAuth(){
     const note = v.problem ? `<div class="small" style="color:var(--red)">${esc(v.problem)}</div>`
         : v.bad_pages.length ? `<div class="small" style="color:var(--sub)">Page lỗi: ${v.bad_pages.map(esc).join(', ')}</div>` : '';
     return `<tr><td><b>${esc(v.name)}</b>${v.last_exchange_at?`<div class="small muted">Đổi token lúc ${esc(v.last_exchange_at.slice(0,16))}</div>`:''}</td>
+      <td class="viaApp"><div class="atw"><input type="text" class="inp" data-viaappid="${esc(v.id)}" value="${esc(v.app_id||'')}" placeholder="Meta App ID" inputmode="numeric" style="flex:1 1 120px;min-width:0">
+        <input type="password" class="inp" data-viasec="${esc(v.id)}" autocomplete="new-password" placeholder="${v.app_secret_set ? '•••• đã lưu (để trống = giữ)' : 'App Secret'}" style="flex:1 1 140px;min-width:0">
+        <button class="btn-secondary" data-viaapp="${esc(v.id)}">Lưu app</button></div>
+        <div class="small ${v.app_id && v.app_secret_set ? 'muted' : ''}" style="${v.app_id && v.app_secret_set ? '' : 'color:var(--red)'}">${v.app_id && v.app_secret_set ? '✓ Có App ID + App Secret riêng' : '✗ Chưa đủ App ID + App Secret'}</div></td>
       <td><b>${v.page_count}</b> Page<div class="small muted">${v.pages.map(esc).join(', ')}</div></td>
       <td>${exp}</td><td><span class="badge ${cls}">${lab}</span>${note}</td>
-      <td style="white-space:nowrap"><button class="btn-primary" data-viatok="${esc(v.id)}" data-vn="${esc(v.name)}">Thêm token via này</button>
+      <td class="nw"><button class="btn-primary" data-viatok="${esc(v.id)}" data-vn="${esc(v.name)}" ${v.app_id && v.app_secret_set ? '' : 'disabled title="Lưu App ID + App Secret của via này trước"'}>Thêm token via này</button>
         <button class="btn-secondary" data-viaren="${esc(v.id)}" data-vn="${esc(v.name)}">Đổi tên</button>
         <button class="btn-danger" data-viadel="${esc(v.id)}" data-vn="${esc(v.name)}" data-n="${v.page_count}">Xóa</button></td></tr>`;
-  }).join('') : '<tr><td colspan="5" class="muted">Chưa có via. Nhập tên via ở trên rồi bấm <b>Thêm via</b>.</td></tr>';
+  }).join('') : '<tr><td colspan="6" class="muted">Chưa có via. Nhập tên via ở trên rồi bấm <b>Thêm via</b>.</td></tr>';
   document.querySelectorAll('[data-viatok]').forEach(b => b.onclick = () => openViaTok(b.dataset.viatok, b.dataset.vn));
+  document.querySelectorAll('[data-viaapp]').forEach(b => b.onclick = () => busy(b, async () => {
+    const id = b.dataset.viaapp, sec = document.querySelector(`[data-viasec="${CSS.escape(id)}"]`);
+    const r = await api('/api/vias/app', {method:'POST', body: JSON.stringify({id,
+      app_id: document.querySelector(`[data-viaappid="${CSS.escape(id)}"]`).value, app_secret: sec.value})});
+    sec.value = ''; toast(r.message);
+    if(r.ok) loadAuth(); else $('#authResult').innerHTML = `<div class="small" style="color:var(--red)">✗ ${esc(r.message)}</div>`;
+  }));
   document.querySelectorAll('[data-viaren]').forEach(b => b.onclick = async () => {
     const n = prompt('Tên mới cho via ' + b.dataset.vn, b.dataset.vn); if(!n) return;
     const r = await api('/api/vias/rename', {method:'POST', body: JSON.stringify({id: b.dataset.viaren, name: n})}); toast(r.message); loadAuth(); });
@@ -758,7 +817,7 @@ function openViaTok(id, name){
 $('#btnViaTokCancel').onclick = () => { viaTokFor = null; $('#authUserTok').value = ''; $('#viaTokBox').classList.add('hidden'); };
 $('#btnViaAdd').onclick = e => busy(e.target, async () => {
   const r = await api('/api/vias/add', {method:'POST', body: JSON.stringify({name: $('#viaNewName').value})});
-  toast(r.message); if(r.ok){ $('#viaNewName').value = ''; await loadAuth(); openViaTok(r.via.id, r.via.name); }
+  toast(r.message); if(r.ok){ $('#viaNewName').value = ''; await loadAuth(); document.querySelector(`[data-viaappid="${CSS.escape(r.via.id)}"]`)?.focus(); }
 });
 function renderAuth(r){
   const st = x => x.ok ? '<span class="badge b-green">Đã lưu</span>' : x.ok===null ? '<span class="badge b-grey">Giữ nguyên</span>' : '<span class="badge b-red">Không lưu</span>';
@@ -778,7 +837,7 @@ $('#btnAuthExchange').onclick = e => busy(e.target, async () => {
 });
 
 // ---- cài đặt
-const FIELDS = ['meta_app_id','graph_version','drive_remote','drive_path','scan_interval_min'];
+const FIELDS = ['graph_version','drive_remote','drive_path','scan_interval_min'];
 async function loadSettings(){
   const s = await api('/api/settings');
   FIELDS.forEach(k => $('#'+k).value = s[k] ?? '');
@@ -1049,31 +1108,6 @@ $('#okRows').onclick = async e => {
 };
 $('#okPage').onchange = loadPosted; $('#okDay').onchange = loadPosted;
 
-// ---- Phase 5: sức khỏe + sao lưu (Cài đặt)
-async function loadHealth(force){
-  const h = await api(force ? '/api/health/run' : '/api/health', force ? {method:'POST'} : {});
-  const C = {OK:['b-green','Ổn'], WARN:['b-yellow','Cần chú ý'], ERROR:['b-red','Lỗi']};
-  $('#healthAt').textContent = 'Lần kiểm tra: ' + (h.checked_at||'');
-  $('#healthRows').innerHTML = h.items.map(i => `<tr id="h-${i.key}"><td><b>${esc(i.name)}</b></td><td><span class="badge ${C[i.level][0]}">${C[i.level][1]}</span></td>
-    <td class="small">${esc(i.message)}${i.guide && i.level!=='OK'?`<div style="color:var(--green)">→ ${esc(i.guide)}</div>`:''}</td></tr>`).join('');
-  const bad = h.items.find(i => i.level==='ERROR') || h.items.find(i => i.level==='WARN');
-  if(location.hash==='#settings' && bad && window._fromPill){ openFold('health'); $('#h-'+bad.key)?.scrollIntoView({block:'center'}); window._fromPill = false; }
-}
-$('#healthPill').onclick = () => { window._fromPill = true; };
-$('#btnHealth').onclick = e => busy(e.target, async () => { await loadHealth(true); loadStatus(); });
-async function loadBackups(){
-  const b = await api('/api/backups');
-  const K = {daily:'Sao lưu ngày', workflow:'Snapshot', before_restore:'Trước khôi phục'};
-  $('#bkSel').innerHTML = b.rows.map(r => `<option value="${esc(r.id)}">${K[r.kind]} · ${esc(r.at)} · ${r.size_kb} KB</option>`).join('') || '<option value="">Chưa có bản sao lưu</option>';
-}
-$('#btnBackupNow').onclick = e => busy(e.target, async () => { await api('/api/backups/now', {method:'POST'}); toast('Đã sao lưu'); loadBackups(); loadHealth(true); });
-$('#btnRestore').onclick = e => busy(e.target, async () => {
-  if(!$('#bkSel').value) return;
-  if(!confirm('Khôi phục dữ liệu (hàng chờ, lịch sử, PostHistory) về bản đã chọn? Bản hiện tại sẽ được sao lưu trước.')) return;
-  const r = await api('/api/backups/restore', {method:'POST', body: JSON.stringify({id: $('#bkSel').value, confirm: $('#bkConfirm').value})});
-  $('#bkConfirm').value = ''; toast(r.message); loadBackups();
-});
-
 // ---- Đăng ngay: ghép clip (Drive) với link đã nhập để chọn bài sẵn sàng
 const pre = t => `<pre style="white-space:pre-wrap;word-break:break-all;background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px;margin:4px 0;font:13px 'Segoe UI',sans-serif">${esc(t)}</pre>`;
 let qResults = [];
@@ -1135,15 +1169,29 @@ function renderLinks(){
   $('#lkCount').textContent = `(${lkData.waiting} chờ link · ${lkData.ready} sẵn sàng)`;
   $('#lkRows').innerHTML = rows.length ? rows.map(r => {
     const k = r.page_folder + '|' + r.code, wait = r.status === 'Chờ link', badge = r.done ? (/Đã đăng|Đã mô phỏng/.test(r.status) ? 'b-green' : 'b-grey') : (wait ? 'b-grey' : 'b-green');
-    return `<tr data-lk="${esc(k)}" style="cursor:pointer"><td class="nw">${esc(r.planned_at||'')}</td><td>${esc(r.page_name)}</td>
+    const atCell = r.can_reschedule && r.planned_full
+      ? `<div class="atw"><input type="datetime-local" class="inp" data-lkat="${esc(k)}" value="${esc(r.planned_full.slice(0,16).replace(' ','T'))}" style="width:100%;max-width:190px;padding:3px 4px">`
+        + ` <button class="btn-secondary" data-lkattime="${esc(k)}" title="Lưu giờ đăng riêng cho bài này">Lưu giờ</button></div>`
+        + (r.custom_time ? '<div class="small muted">giờ hẹn riêng</div>' : '')
+      : esc(r.planned_at||'');
+    return `<tr data-lk="${esc(k)}" style="cursor:pointer"><td class="cAt">${atCell}</td><td>${esc(r.page_name)}</td>
       <td class="nw">${esc(r.code)} <span class="small muted">${r.session===1?'Sáng':'Tối'}</span></td>
       <td><span class="badge ${badge}">${esc(r.status)}</span></td>
-      <td class="small" style="max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(r.text||r.url)}">${!r.url?'<span class="muted">—</span>':`${r.set_count} Set · ${r.link_count} link · ${esc(r.product_name||r.url)}`}</td>
-      <td class="nw">${r.done ? '' : `<button class="btn-secondary" data-lkfill="${esc(k)}">${wait?'Dán link':'Đổi link'}</button>${wait?'':` <button class="btn-danger" data-lkdel="${esc(k)}">Xóa</button>`}`}</td></tr>`
+      <td class="small cSet" title="${esc(r.text||r.url)}">${!r.url?'<span class="muted">—</span>':`${r.set_count} Set · ${r.link_count} link · ${esc(r.product_name||r.url)}`}</td>
+      <td class="cAct"><div class="actw">${r.url ? `<button class="btn-secondary" data-lkdetail="${esc(k)}">${lkOpen.has(k) ? 'Thu gọn' : 'Xem chi tiết'}</button> ` : ''}${r.can_post_now ? `<button class="btn-primary" data-lknow="${esc(k)}">Đăng ngay</button> ` : ''}${r.done ? '' : `<button class="btn-secondary" data-lkfill="${esc(k)}">${wait?'Dán link':'Đổi link'}</button>${wait?'':` <button class="btn-danger" data-lkdel="${esc(k)}">Xóa</button>`}`}</div></td></tr>`
       + (r.url ? `<tr class="${lkOpen.has(k)?'':'hidden'}"><td colspan="6" style="background:#F7F8FA">${lkPreview(r)}</td></tr>` : '');
   }).join('') : '<tr><td colspan="6" class="muted">Chưa có Page đang bật.</td></tr>';
+  document.querySelectorAll('[data-lkdetail]').forEach(b => b.onclick = () => { const k = b.dataset.lkdetail; lkOpen.has(k) ? lkOpen.delete(k) : lkOpen.add(k); renderLinks(); });
+  document.querySelectorAll('[data-lknow]').forEach(b => b.onclick = () => lkPostNow(b, ...b.dataset.lknow.split('|')));
+  document.querySelectorAll('[data-lkattime]').forEach(b => b.onclick = () => busy(b, async () => {
+    const k = b.dataset.lkattime, [page_folder, code] = k.split('|');
+    const at = document.querySelector(`[data-lkat="${CSS.escape(k)}"]`).value;
+    if(!at){ toast('Chọn ngày và giờ đăng.'); return; }
+    const res = await api('/api/schedule/time', {method:'POST', body: JSON.stringify({page_folder, code, at})});
+    toast(res.message); loadLinks();
+  }));
   document.querySelectorAll('tr[data-lk]').forEach(tr => tr.onclick = e => {
-    if(e.target.closest('button')) return; const k = tr.dataset.lk; lkOpen.has(k) ? lkOpen.delete(k) : lkOpen.add(k); renderLinks(); });
+    if(e.target.closest('button,input')) return; const k = tr.dataset.lk; lkOpen.has(k) ? lkOpen.delete(k) : lkOpen.add(k); renderLinks(); });
   document.querySelectorAll('[data-lkfill]').forEach(b => b.onclick = () => lkFill(b.dataset.lkfill));
   document.querySelectorAll('[data-lkdel]').forEach(b => b.onclick = () => busy(b, async () => {
     const [page_folder, code] = b.dataset.lkdel.split('|');
@@ -1162,7 +1210,7 @@ async function lkFill(k){
   $('#lkText').value = row && row.text ? row.text : '';
   lkCapAuto = row ? (row.caption_auto_main || '') : '';
   lkCapSet(row ? (row.caption_main || '') : '', !!(row && row.caption_manual));
-  $('#lkCapLink').textContent = row && row.url ? 'Dòng đầu tool tự thêm: Link mua giảm 20%: ' + row.url : '';
+  $('#lkCapLink').textContent = row && row.url ? 'Dòng cuối tool tự thêm (sau hashtag): Link mua giảm 20%: ' + row.url : '';
   openFold('links'); $('#lkText').focus(); $('#lkText').select();
 }
 // ---- ô caption sửa tay
@@ -1183,7 +1231,7 @@ async function lkDraft(){
   try {
     const r = await api('/api/links/draft', {method:'POST', body: JSON.stringify({page_folder: $('#lkPage').value, code, text})});
     if(seq !== lkDraftSeq) return;
-    lkCapAuto = r.caption_main || ''; $('#lkCapLink').textContent = r.link_line ? 'Dòng đầu tool tự thêm: ' + r.link_line : '';
+    lkCapAuto = r.caption_main || ''; $('#lkCapLink').textContent = r.link_line ? 'Dòng cuối tool tự thêm (sau hashtag): ' + r.link_line : '';
     if(!lkCapEdited) lkCapSet(lkCapAuto, false); else lkCapCount();
   } catch(err){ if(seq === lkDraftSeq) $('#lkCapLink').textContent = '⚠ ' + err.message; }
 }
@@ -1203,6 +1251,23 @@ async function loadLinks(){
 }
 $('#lkDate').onchange = () => { loadLinks(); lkDraftSoon(); };
 $('#lkText').onkeydown = e => { if(e.key === 'Enter' && e.ctrlKey) $('#lkSave').click(); };
+// ---- Đăng ngay 1 bài (không chờ giờ hẹn) + theo dõi Đang đăng -> Đã đăng
+let lkPollLeft = 0, lkPollTimer = null;
+function lkPoll(){
+  clearTimeout(lkPollTimer); if(lkPollLeft-- <= 0) return;
+  lkPollTimer = setTimeout(async () => { try { await loadLinks(); } catch(e){} lkPoll(); }, 8000);
+}
+function lkPostNow(btn, page_folder, code){
+  let ok = false;
+  return busy(btn, async () => {
+    const row = (lkData && lkData.rows || []).find(r => r.page_folder === page_folder && r.code === code);
+    const name = row ? row.page_name : page_folder;
+    if(!confirm(`Đăng ngay ${code} lên ${name}?\nBài đăng luôn, không chờ giờ hẹn.`)) return;
+    const res = await api('/api/schedule/post-now', {method:'POST', body: JSON.stringify({page_folder, code})});
+    toast(res.message); ok = true;
+    await loadLinks(); lkPollLeft = 25; lkPoll();
+  }).then(() => { if(ok && btn.isConnected){ btn.disabled = true; btn.textContent = 'Đã gửi đăng ngay'; } });
+}
 $('#lkSave').onclick = e => busy(e.target, async () => {
   const dt = $('#lkDate').value, text = $('#lkText').value.trim();
   if(!dt || !text){ toast('Chọn ngày và dán đoạn Set 1 / Set 2 có link Shopee.'); return; }
@@ -1213,9 +1278,19 @@ $('#lkSave').onclick = e => busy(e.target, async () => {
   $('#lkResult').innerHTML = '<span class="muted small">Đang tách Set và lấy tên sản phẩm từ link chính...</span>';
   try {
     const r = await api('/api/links', {method:'POST', body: JSON.stringify({page_folder: $('#lkPage').value, code, text, caption})});
-    $('#lkResult').innerHTML = `<div class="small" style="color:var(--green);font-weight:600">✓ ${esc(r.message)}</div>`
-      + (r.warnings||[]).map(w => `<div class="small" style="color:var(--sub)">⚠ ${esc(w)}</div>`).join('') + lkPreview(r);
-    $('#lkText').value = ''; lkCapAuto = ''; lkCapSet('', false); $('#lkCapLink').textContent = ''; lkOpen.add(r.page_folder + '|' + r.code);
+    const pname = $('#lkPage').selectedOptions[0] ? $('#lkPage').selectedOptions[0].textContent : r.page_folder;
+    const summary = `Đã lưu ${r.code} - ${pname}: ${r.set_count} Set, ${r.link_count} link`;
+    $('#lkResult').innerHTML = `<div id="lkSaved" data-open="0" style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#F7FBF7">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <div class="small" style="color:var(--green);font-weight:600">✓ ${esc(summary)}</div>
+        <button class="btn-secondary" id="lkSavedToggle">Mở rộng</button></div>
+      ${r.caption_ok ? `<div style="margin-top:6px"><button class="btn-primary" id="lkSavedNow">Đăng ngay</button> <span class="small muted">đăng bài này luôn, không chờ giờ hẹn</span></div>` : ''}
+      <div id="lkSavedBody" class="hidden" style="margin-top:6px"><div class="small">${esc(r.message)}</div>`
+      + (r.warnings||[]).map(w => `<div class="small" style="color:var(--sub)">⚠ ${esc(w)}</div>`).join('') + lkPreview(r) + `</div></div>`;
+    $('#lkSavedToggle').onclick = () => { const box = $('#lkSaved'), open = box.dataset.open !== '1';
+      box.dataset.open = open ? '1' : '0'; $('#lkSavedBody').classList.toggle('hidden', !open); $('#lkSavedToggle').textContent = open ? 'Thu gọn' : 'Mở rộng'; };
+    if($('#lkSavedNow')) $('#lkSavedNow').onclick = () => lkPostNow($('#lkSavedNow'), r.page_folder, r.code);
+    $('#lkText').value = ''; lkCapAuto = ''; lkCapSet('', false); $('#lkCapLink').textContent = '';
     toast('Đã lưu link'); loadLinks(); histStamp = null; refreshHistory(true);
   } catch(err){ $('#lkResult').innerHTML = `<div class="small" style="color:var(--red)">✗ ${esc(err.message)}</div>`; throw err; }
 });
@@ -1284,6 +1359,9 @@ document.querySelectorAll('[data-upd]').forEach(b => b.onclick = openUpdate);
 
 // Mở app: lấy ngày hôm nay rồi hiện ngay hàng tổng quan (3 số + bài cần xử lý)
 api('/api/match/context').then(c => { TODAY = c.today; if(!$('#rDay').value) $('#rDay').value = TODAY; refreshHistory(true); startTodayPoll(); loadJobs(); }).catch(()=>{});
+// chiều cao thanh trên thay đổi khi cửa sổ hẹp (nút xuống dòng) -> menu + nội dung bám theo, không bị che
+new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', document.querySelector('.top').offsetHeight + 'px'))
+  .observe(document.querySelector('.top'));
 loadStatus(); show(location.hash.slice(1)||'pages');
 </script>
 </body>

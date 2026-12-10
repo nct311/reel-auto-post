@@ -107,6 +107,13 @@ def exchange_long_lived(app_id: str, app_secret: str, short_token: str, version:
                  "fb_exchange_token": short_token}, timeout)
 
 
+def app_credentials_check(app_id: str, app_secret: str, version: str, timeout: int) -> tuple[int, dict[str, Any]]:
+    """Kiểm App ID + App Secret có khớp nhau: xin App Access Token (grant_type=client_credentials, tài liệu
+    Meta "App Access Tokens"). Sai secret -> 400 "Error validating client secret". Token trả về không lưu."""
+    return _get(f"{version}/oauth/access_token",
+                {"grant_type": "client_credentials", "client_id": app_id, "client_secret": app_secret}, timeout)
+
+
 def me_accounts(user_token: str, version: str, timeout: int) -> tuple[int, dict[str, Any]]:
     """GET /me/accounts, gom đủ các trang kết quả (paging.next)."""
     status, body = _get(f"{version}/me/accounts",

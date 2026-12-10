@@ -65,6 +65,17 @@ def make_plan(day: datetime) -> list[dict[str, Any]]:
     existing = db.plan_for_day(key)
     if existing:
         return existing
+    rows = compute_plan(day)
+    db.insert_plan(rows)
+    dry = bool(cfg.load_settings()["dry_run"])
+    db.journal("scheduler", key, "PLAN_CREATED", f"{len(rows)} bài, dry_run={dry}")
+    log.info("PLAN_CREATED day=%s slots=%s dry_run=%s", key, len(rows), dry)
+    return db.plan_for_day(key)
+
+
+def compute_plan(day: datetime) -> list[dict[str, Any]]:
+    """Tính kế hoạch (không lưu). Giờ hẹn riêng của từng bài (slot_times) thay cho giờ tự xếp."""
+    key = day.strftime("%Y-%m-%d")
     s = cfg.load_settings()
     dry = bool(s["dry_run"])
     jmin, jmax = int(s.get("jitter_min", 10)), int(s.get("jitter_max", 25))
@@ -98,10 +109,12 @@ def make_plan(day: datetime) -> list[dict[str, Any]]:
                 note = (note + " " if note else "") + "Khung giờ quá ngắn cho số Page - giờ này vượt khung."
             rows.append({"day": key, "page_folder": p["drive_folder"], "session": session,
                          "planned_at": _fmt(t), "status": status, "note": note})
-    db.insert_plan(rows)
-    db.journal("scheduler", key, "PLAN_CREATED", f"{len(rows)} bài, dry_run={dry}")
-    log.info("PLAN_CREATED day=%s slots=%s dry_run=%s", key, len(rows), dry)
-    return db.plan_for_day(key)
+    custom = db.slot_times_for_day(key)
+    for r in rows:
+        c = custom.get((r["page_folder"], r["session"]))
+        if c:
+            r["planned_at"], r["note"] = c, (r["note"] + " " if r["note"] else "") + "Giờ hẹn riêng."
+    return rows
 
 
 # ---------------- 1 nhịp Scheduler ----------------
@@ -180,6 +193,11 @@ def tick() -> dict[str, Any]:
                 db.update_plan(key, folder, r["session"], status=HELD, checked_at=_fmt(now),
                                note=f"{x['status']}: {x.get('message', '')}")
                 continue
+            prior = _open_job(folder, code)   # đã bấm Đăng ngay / Tạo bài tay cho bài này -> không tạo bài thứ 2
+            if prior:
+                db.update_plan(key, folder, r["session"], status=QUEUED, job_id=prior["id"], checked_at=_fmt(now),
+                               note="Đã có bài (Đăng ngay / tạo tay) - không tạo thêm.")
+                continue
             run_at = max(pub._parse(r["planned_at"]), now)
             er = pub.enqueue(page, x, run_at=run_at)
             if er["ok"]:
@@ -247,6 +265,7 @@ def reschedule_overdue_jobs() -> dict[str, int]:
         p = dict(plan[0])
         day = pub._parse(p["planned_at"])
         _, wend = window(day, p["session"], s)
+        wend = max(wend, day + timedelta(minutes=30))   # giờ hẹn riêng ngoài khung sáng/tối
         if t <= wend:
             pub._set(j, pub.QUEUED, run_at=_fmt(t), msg=f"Quá giờ kế hoạch - dời sang {_fmt(t)[11:16]} (không đăng dồn)")
             t += timedelta(minutes=random.randint(jmin, jmax))
@@ -259,6 +278,138 @@ def reschedule_overdue_jobs() -> dict[str, int]:
     if moved or missed:
         log.warning("OVERDUE_RESCHEDULED moved=%s missed=%s", moved, missed)
     return {"moved": moved, "missed": missed}
+
+
+# ---------------- giờ hẹn riêng từng bài + Đăng ngay ----------------
+POSTED_LIKE = ("POSTING", "PIN_AUTO_DONE", "PIN_PENDING", "POSTED", "COMMENT_FAILED", "NEEDS_CHECK")
+
+
+def _slot(code: str) -> tuple[str, int, int, int]:
+    d, m, sess = (int(x) for x in code.split("."))
+    now = _now()
+    year = now.year + (1 if m < now.month - 6 else 0)   # 1.1.x xem vào tháng 12 -> năm sau
+    return f"{year}-{m:02d}-{d:02d}", d, m, sess
+
+
+def _plan_row(day: str, folder: str, sess: int) -> dict[str, Any] | None:
+    return next((r for r in db.plan_for_day(day) if r["page_folder"] == folder and r["session"] == sess), None)
+
+
+def _ready_row(folder: str, d: int, m: int, code: str) -> dict[str, Any] | None:
+    res = _match(folder, d, m)
+    if res.get("error"):
+        raise ValueError(f"Chưa đọc được Drive: {res.get('message', '')}")
+    return next((x for x in res.get("rows", []) if x["code"] == code), None)
+
+
+def _open_job(page_folder: str, code: str) -> dict[str, Any] | None:
+    """Bài đã tạo cho Page + mã mà chưa gắn vào lịch (Đăng ngay / Tạo bài tay trước khi lập lịch ngày đó)."""
+    return next((j for j in db.list_jobs() if j["page_folder"] == page_folder and j["code"] == code
+                 and j["status"] in pub.ACTIVE_STATES + (pub.SIMULATED,)), None)
+
+
+def set_time(page_folder: str, code: str, when: datetime) -> dict[str, Any]:
+    """Đổi giờ đăng của ĐÚNG 1 bài (Page x mã). Các bài khác giữ nguyên giờ."""
+    try:
+        day, d, m, sess = _slot(code)
+    except ValueError:
+        return {"ok": False, "message": "Mã bài không hợp lệ."}
+    page = next((p for p in cfg.load_pages() if p["drive_folder"] == page_folder), None)
+    if not page:
+        return {"ok": False, "message": "Không có Page này."}
+    now = _now()
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=db.VN_TZ)
+    if when < now + timedelta(minutes=1):
+        return {"ok": False, "message": "Giờ hẹn đã qua - chọn giờ sau hiện tại, hoặc bấm Đăng ngay."}
+    at = _fmt(when)
+    r = _plan_row(day, page_folder, sess)
+    job = db.get_job(r["job_id"]) if r and r.get("job_id") else _open_job(page_folder, code)
+    if job and job["status"] in POSTED_LIKE + (pub.SIMULATED,) or (r and r["status"] == ALREADY_POSTED):
+        return {"ok": False, "message": "Bài này đang đăng hoặc đã đăng - không đổi giờ được."}
+    if job and job["status"] in (pub.QUEUED, pub.RETRY_WAIT):          # đã tạo bài: dời đúng bài đó
+        pub._set(job, job["status"], run_at=at, msg=f"Chủ shop đổi giờ đăng sang {at[:16]}")
+    elif when.strftime("%Y-%m-%d") != day:                              # dời sang ngày khác: phải đủ clip + link ngay
+        try:
+            x = _ready_row(page_folder, d, m, code)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        if not x or x["status"] != "READY":
+            return {"ok": False, "message": "Bài chưa đủ clip + link + caption - chỉ đổi giờ trong ngày "
+                                            f"{d}/{m}; đủ rồi mới dời sang ngày khác được."}
+        er = pub.enqueue(page, x, run_at=when)
+        if not er["ok"]:
+            return {"ok": False, "message": er["message"]}
+        if r:
+            db.update_plan(day, page_folder, sess, status=QUEUED, job_id=er["job"]["id"], checked_at=_fmt(now))
+    db.set_slot_time(day, page_folder, sess, at)
+    r = _plan_row(day, page_folder, sess)      # đọc lại (có thể vừa chuyển sang Đã tạo bài)
+    if r:
+        fields: dict[str, Any] = {"planned_at": at, "note": "Giờ hẹn riêng."}
+        if r["status"] == MISSED:
+            fields.update(status=PLANNED, checked_at=None)
+        elif r["status"] in OPEN_STATES:
+            fields.update(checked_at=None)
+        db.update_plan(day, page_folder, sess, **fields)
+    log.info("SLOT_TIME_SET page=%s code=%s at=%s", page_folder, code, at)
+    scheduler.wake()
+    return {"ok": True, "planned_at": at, "message": f"Đã hẹn {code} - {page.get('page_name', page_folder)} "
+                                                       f"đăng lúc {at[11:16]} ngày {at[8:10]}/{at[5:7]}."}
+
+
+def post_now(page_folder: str, code: str) -> dict[str, Any]:
+    """Đăng ngay 1 bài, không chờ giờ hẹn. Không tạo bài trùng, không đăng lại bài đã đăng."""
+    try:
+        day, d, m, sess = _slot(code)
+    except ValueError:
+        return {"ok": False, "message": "Mã bài không hợp lệ."}
+    page = next((p for p in cfg.load_pages() if p["drive_folder"] == page_folder), None)
+    if not page or not page.get("enabled", True):
+        return {"ok": False, "message": "Page không có hoặc đang tắt."}
+    if pub.is_stopped():
+        return {"ok": False, "message": "Đang Dừng khẩn cấp - bỏ dừng trước khi đăng."}
+    now = _now()
+    r = _plan_row(day, page_folder, sess)
+    job = db.get_job(r["job_id"]) if r and r.get("job_id") else _open_job(page_folder, code)
+    if r and r["status"] == ALREADY_POSTED:
+        return {"ok": False, "message": "Bài này đã đăng - không đăng lại."}
+    if job and job["status"] == pub.SIMULATED:
+        return {"ok": False, "message": "Bài này đã đăng mô phỏng (DRY_RUN) - không đăng lại."}
+    if not job or job["status"] not in pub.ACTIVE_STATES:
+        try:
+            x = _ready_row(page_folder, d, m, code)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        if not x:
+            return {"ok": False, "message": "Không thấy bài này."}
+        if x["status"] == "ALREADY_POSTED":
+            return {"ok": False, "message": "Clip này đã đăng - không đăng lại."}
+        if x["status"] != "READY":
+            return {"ok": False, "message": f"Bài chưa sẵn sàng: {x.get('message') or x['status']}"}
+        clip_jobs = db.jobs_for_clip(x["clip"]["id"])
+        if any(j["status"] == pub.SIMULATED for j in clip_jobs):
+            return {"ok": False, "message": "Clip này đã đăng mô phỏng (DRY_RUN) - không đăng lại."}
+        active = [j for j in clip_jobs if j["status"] in pub.ACTIVE_STATES]
+        if active:
+            job = active[0]
+        else:
+            er = pub.enqueue(page, x, run_at=now)
+            if not er["ok"]:
+                return {"ok": False, "message": er["message"]}
+            job = er["job"]
+            if r:
+                db.update_plan(day, page_folder, sess, status=QUEUED, job_id=job["id"], checked_at=_fmt(now),
+                               note="Chủ shop bấm Đăng ngay.")
+            log.info("POST_NOW page=%s code=%s job=%s", page_folder, code, job["id"])
+            return {"ok": True, "job_id": job["id"], "message": "Đang đăng ngay - bài lên Page trong vài phút."}
+    if job["status"] in POSTED_LIKE:
+        return {"ok": False, "message": f"Bài đang ở trạng thái {pub.STATUS_LABEL.get(job['status'])} - không đăng trùng."}
+    pub._set(job, job["status"], run_at=_fmt(now), msg="Chủ shop bấm Đăng ngay")
+    if r and not r.get("job_id"):
+        db.update_plan(day, page_folder, sess, status=QUEUED, job_id=job["id"], checked_at=_fmt(now))
+    pub.publisher.wake()
+    log.info("POST_NOW page=%s code=%s job=%s (bài có sẵn)", page_folder, code, job["id"])
+    return {"ok": True, "job_id": job["id"], "message": "Đang đăng ngay - bài lên Page trong vài phút."}
 
 
 def plan_view(day: str) -> list[dict[str, Any]]:

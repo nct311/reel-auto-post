@@ -67,7 +67,8 @@ def check() -> dict[str, Any]:
     info: dict[str, Any] = {"current": VERSION, "latest": None, "has_update": False, "notes": "",
                             "checked_at": db.now_iso(), "error": None}
     if not url:
-        info["error"] = "Tool chưa được cấu hình địa chỉ kiểm tra cập nhật."
+        info["error"] = ("Chưa có server cập nhật (chưa kiểm chứng được manifest.json) - "
+                         "chưa kiểm tra được bản mới.")
     elif not _url_ok(url):
         info["error"] = "UPDATE_MANIFEST_URL phải là địa chỉ https://"
     else:

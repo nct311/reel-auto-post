@@ -104,15 +104,6 @@ def snapshot(reason: str) -> dict[str, Any]:
     return {"ok": True, "file": dest.name}
 
 
-def list_backups() -> list[dict[str, Any]]:
-    out = []
-    for kind in ("daily", "workflow", "before_restore"):
-        for f in sorted(_dir(kind).glob("*.db"), reverse=True):
-            out.append({"id": f"{kind}/{f.name}", "kind": kind, "name": f.name, "size_kb": f.stat().st_size // 1024,
-                        "at": datetime.fromtimestamp(f.stat().st_mtime, db.VN_TZ).strftime("%Y-%m-%d %H:%M:%S")})
-    return out
-
-
 def last_good_snapshot() -> Path | None:
     for f in sorted(_dir("workflow").glob("*.db"), reverse=True):
         if integrity_ok(f):
@@ -128,39 +119,6 @@ def latest_daily_age_days() -> float | None:
     if not files:
         return None
     return (datetime.now().timestamp() - files[-1].stat().st_mtime) / 86400
-
-
-def _restore_file(src: Path) -> None:
-    with db._lock:
-        s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
-        try:
-            d = db.connect()
-            try:
-                s.backup(d)
-            finally:
-                d.close()
-        finally:
-            s.close()
-
-
-def restore(backup_id: str) -> dict[str, Any]:
-    """Khôi phục từ 1 bản sao lưu (có xác nhận ở giao diện). Sao lưu bản hiện tại trước khi ghi đè."""
-    kind, _, name = backup_id.partition("/")
-    if kind not in ("daily", "workflow", "before_restore") or "/" in name or "\\" in name or not name.endswith(".db"):
-        return {"ok": False, "message": "Bản sao lưu không hợp lệ."}
-    src = _dir(kind) / name
-    if not src.exists() or not integrity_ok(src):
-        return {"ok": False, "message": "Bản sao lưu không tồn tại hoặc bị hỏng - chọn bản khác."}
-    ts = datetime.now(db.VN_TZ).strftime("%Y%m%d_%H%M%S")
-    try:
-        _copy_db(_dir("before_restore") / f"before_{ts}.db")
-    except Exception as e:
-        log.warning("BACKUP_BEFORE_RESTORE_FAILED %s (vẫn khôi phục: DB hiện tại có thể đã hỏng)", e)
-    _restore_file(src)
-    _prune("before_restore", 5)
-    log.warning("DB_RESTORED from=%s", backup_id)
-    db.journal("backup", backup_id, "RESTORED", "")
-    return {"ok": True, "message": f"Đã khôi phục từ {name}. Bản trước khi khôi phục được giữ trong backup/before_restore."}
 
 
 def restore_path_raw(src: Path) -> None:

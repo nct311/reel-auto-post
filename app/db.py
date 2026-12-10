@@ -159,6 +159,14 @@ CREATE TABLE IF NOT EXISTS day_plan (
     checked_at  TEXT,
     PRIMARY KEY (day, page_folder, session)
 );
+CREATE TABLE IF NOT EXISTS slot_times (
+    day         TEXT NOT NULL,
+    page_folder TEXT NOT NULL,
+    session     INTEGER NOT NULL,
+    planned_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (day, page_folder, session)
+);
 CREATE TABLE IF NOT EXISTS journal (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     flow       TEXT NOT NULL,
@@ -551,6 +559,17 @@ def insert_plan(rows: list[dict[str, Any]]) -> None:
                                  "VALUES (:day,:page_folder,:session,:planned_at,:status,:note)", rows)
         finally:
             conn.close()
+
+
+def slot_times_for_day(day: str) -> dict[tuple[str, int], str]:
+    """Giờ hẹn riêng chủ shop đặt cho từng bài (Page x buổi) của 1 ngày."""
+    return {(r["page_folder"], r["session"]): r["planned_at"]
+            for r in _q("SELECT * FROM slot_times WHERE day=?", (day,))}
+
+
+def set_slot_time(day: str, page_folder: str, session: int, planned_at: str) -> None:
+    _q("INSERT OR REPLACE INTO slot_times(day, page_folder, session, planned_at, updated_at) VALUES (?,?,?,?,?)",
+       (day, page_folder, session, planned_at, now_iso()))
 
 
 def update_plan(day: str, page_folder: str, session: int, **fields: Any) -> None:

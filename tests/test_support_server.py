@@ -11,13 +11,28 @@ cfg.SETTINGS_FILE = TMP / "settings.yaml"
 ss.LOG_DIR, ss.RELEASE_DIR = TMP / "logs", TMP / "releases"
 
 
-def test_1_urls_autofilled_when_empty_and_kept_when_set():
+def test_1_urls_filled_only_after_verification():
     cfg.SETTINGS_FILE.write_text("port: 8765\nlog_upload_url: ''\n", encoding="utf-8")
-    u = ss.ensure_urls()
-    assert u == {"log_upload_url": "http://127.0.0.1:8765/support/logs",
-                 "update_manifest_url": "http://127.0.0.1:8765/support/releases/manifest.json"}
+    want = {"log_upload_url": "http://127.0.0.1:8765/support/logs",
+            "update_manifest_url": "http://127.0.0.1:8765/support/releases/manifest.json"}
+    # server trả đúng -> điền
+    assert ss.verify_urls(8765, lambda u: True, lambda u: True) == want
+    # chưa có manifest / log không trả biên nhận -> để TRỐNG, không bịa URL
+    assert ss.verify_urls(8765, lambda u: False, lambda u: False) == {"log_upload_url": "", "update_manifest_url": ""}
+    assert not cfg.load_settings().get("update_manifest_url")
+    # khởi động: xóa URL nội bộ cũ, chờ kiểm chứng lại
+    ss.verify_urls(8765, lambda u: True, lambda u: True); ss.clear_local_urls(8765)
+    assert not cfg.load_settings().get("log_upload_url")
+    # URL https chủ shop tự cấu hình: giữ nguyên, không tự dò server ngoài
     cfg.update_settings({"log_upload_url": "https://logs.example/x"})
-    assert ss.ensure_urls()["log_upload_url"] == "https://logs.example/x"   # đã có thì không ghi đè
+    assert ss.verify_urls(8765, lambda u: True, lambda u: 1 / 0)["log_upload_url"] == "https://logs.example/x"
+
+
+def test_1b_manifest_validation():
+    good = b'{"version": "0.8.2", "url": "a.zip", "sha256": "' + b"a" * 64 + b'"}'
+    assert ss.manifest_ok(good)
+    for bad in (b"{}", b"not json", b'{"version": "1", "url": "a.zip", "sha256": "xyz"}', b'[]'):
+        assert not ss.manifest_ok(bad), bad
 
 
 def test_2_save_log_gives_receipt_and_rejects_non_zip():

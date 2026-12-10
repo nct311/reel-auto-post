@@ -2,6 +2,7 @@
 config/page_tokens.json
 config/meta_app_secret.txt
 config/botcake_tokens.json
+config/via_apps.json
 config/settings.yaml
 config/pages.yaml
 *.secret

@@ -443,13 +443,13 @@ def test_no_invented_pin_or_browser_automation():
     assert "/video_reels" in src and "upload_phase" in src
 
 
-def test_link_label_is_first_line_sent_to_meta():
-    """Bài cũ (dòng 'Link mua giảm 20%' ở cuối) -> lúc đăng, caption gửi Meta và comment đều có dòng đó ĐẦU TIÊN;
-    log ghi rõ chỉ là dòng chữ, không nói đã đổi tên thẻ xem trước của Shopee."""
+def test_link_label_last_in_caption_first_in_comment_sent_to_meta():
+    """Bài cũ (dòng 'Link mua giảm 20%' ở ĐẦU caption) -> lúc đăng, caption gửi Meta có dòng đó ở CUỐI (sau hashtag),
+    comment vẫn có dòng đó ĐẦU TIÊN; log ghi rõ chỉ là dòng chữ, không nói đã đổi tên thẻ xem trước của Shopee."""
     import logging
     reset()
     jid = new_job()
-    old_cap = "Cap 7.12.1\n👇 Đủ link ở bình luận\nLink mua giảm 20%: https://s.shopee.vn/AAA111"
+    old_cap = "Link mua giảm 20%: https://s.shopee.vn/AAA111\nCap 7.12.1\n👇 Đủ link ở bình luận\n#a #b"
     old_cmt = COMMENT + "\nLink mua giảm 20%: https://s.shopee.vn/AAA111"
     db.update_job(jid, caption=old_cap, comment=old_cmt)
     seen = []
@@ -463,11 +463,10 @@ def test_link_label_is_first_line_sent_to_meta():
         applog.removeHandler(h)
     fin = [c for c in CALLS if c[0] == "finish"][0]
     cm = [c for c in CALLS if c[0] == "comment"][0]
-    assert fin[2].split("\n")[0] == "Link mua giảm 20%: https://s.shopee.vn/AAA111", fin[2]
-    assert fin[2].split("\n")[1] == "Cap 7.12.1"
+    assert fin[2] == "Cap 7.12.1\n👇 Đủ link ở bình luận\n#a #b\nLink mua giảm 20%: https://s.shopee.vn/AAA111", fin[2]
     assert cm[2].split("\n")[0] == "Link mua giảm 20%: https://s.shopee.vn/AAA111", cm[2]
     lab = [m for m in seen if m.startswith("LINK_LABEL")]
-    assert lab and "KHÔNG đổi tên" in lab[0] and "đã đổi tên" not in " ".join(seen).lower()
+    assert lab and "thẻ link KHÔNG đổi được tên" in lab[0] and "đã đổi tên" not in " ".join(seen).lower()
 
 
 if __name__ == "__main__":

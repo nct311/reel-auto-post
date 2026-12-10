@@ -3,7 +3,8 @@
 Ghi đè cách lấy token trong brief. Token lấy thẳng từ Graph API Explorer là token NGẮN HẠN (1-2 giờ).
 Mỗi via đổi token riêng, chạy phía server:
   1. Short-lived user token -> long-lived user token (~60 ngày): GET /oauth/access_token?grant_type=fb_exchange_token
-     (cần App Secret: chỉ đọc từ config/meta_app_secret.txt hoặc biến môi trường META_APP_SECRET).
+     bằng Meta App ID + App Secret CỦA CHÍNH VIA ĐÓ (09/12/2026: mỗi via 1 app riêng, lưu ở config/via_apps.json,
+     không còn App ID chung trong Cài đặt).
   2. debug_token User token: phải đủ 4 quyền pages_show_list, pages_manage_posts, pages_read_engagement,
      pages_manage_engagement.
   3. Long-lived user token -> GET /me/accounts -> Page token từng Page (không có ngày hết hạn).
@@ -29,6 +30,7 @@ from . import meta_client as meta
 from .logs import log
 
 _lock = threading.Lock()
+VIA_APPS_FILE = cfg.CONFIG_DIR / "via_apps.json"   # {via_id: {"app_id", "app_secret"}} - secret không log, không trả giao diện
 DATA_ACCESS_WARN_DAYS = 14
 REQUIRED_SCOPES = ("pages_show_list", "pages_manage_posts", "pages_read_engagement", "pages_manage_engagement")
 # Lý do token chết do chính via (không phải riêng 1 Page) -> dừng mọi Page của via đó, via khác vẫn chạy.
@@ -93,6 +95,100 @@ def _secret_path() -> str:
     return str(cfg.APP_SECRET_FILE.resolve())
 
 
+# ---------------- App ID + App Secret theo từng via ----------------
+def _read_apps() -> dict[str, dict[str, str]]:
+    if not VIA_APPS_FILE.exists():
+        return {}
+    try:
+        data = json.loads(VIA_APPS_FILE.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        return {}
+    return {str(k): {"app_id": str((v or {}).get("app_id") or ""), "app_secret": str((v or {}).get("app_secret") or "")}
+            for k, v in data.items() if isinstance(v, dict)}
+
+
+def _write_apps(apps: dict[str, dict[str, str]]) -> None:
+    cfg.atomic_write_text(VIA_APPS_FILE, json.dumps(apps, ensure_ascii=False, indent=2))
+
+
+def load_via_apps() -> dict[str, dict[str, str]]:
+    """Nâng cấp: via đã có từ trước (đang dùng App ID chung + file config/meta_app_secret.txt) được chép sẵn
+    đúng App ID/Secret đó để không bị ngừng; via thêm sau phải tự nhập App ID/Secret riêng.
+    Chốt 10/12/2026: BỎ file App Secret chung - chép xong thì xóa file, từ đó chỉ dùng secret theo từng via."""
+    apps = _read_apps()
+    shared_file = cfg.APP_SECRET_FILE.exists()
+    if not db.get_state("via_apps_migrated") or shared_file:
+        gid = str(cfg.load_settings().get("meta_app_id") or "").strip()
+        gsec = cfg.load_app_secret()
+        changed = False
+        if gid and gsec:
+            for v in load_vias():
+                if not apps.get(v["id"], {}).get("app_id"):
+                    apps[v["id"]] = {"app_id": gid, "app_secret": gsec}
+                    changed = True
+        if changed:
+            _write_apps(apps)
+        if shared_file:
+            try:
+                cfg.APP_SECRET_FILE.unlink()
+                log.info("SHARED_APP_SECRET_FILE_REMOVED (đã chuyển sang secret theo từng via)")
+            except OSError as e:
+                log.warning("SHARED_APP_SECRET_FILE_REMOVE_FAIL %s", type(e).__name__)
+        db.set_state("via_apps_migrated", db.now_iso())
+        log.info("VIA_APPS_MIGRATED vias=%s", len(apps) if changed else 0)
+    return apps
+
+
+def via_app(via_id: str) -> tuple[str, str]:
+    a = load_via_apps().get(str(via_id)) or {}
+    return a.get("app_id", "").strip(), a.get("app_secret", "").strip()
+
+
+def all_app_secrets() -> list[str]:
+    """Cho bộ che bí mật khi gửi log."""
+    return [a["app_secret"] for a in _read_apps().values() if len(a.get("app_secret") or "") >= 8]
+
+
+def set_via_app(via_id: str, app_id: str, app_secret: str = "", check: bool = True) -> dict[str, Any]:
+    """Lưu App ID + App Secret cho 1 via. Để trống App Secret = giữ secret đang có.
+    check=True: hỏi Meta (App Access Token) xem App ID và App Secret có khớp nhau không - sai thì KHÔNG lưu."""
+    vias = load_vias()
+    v = next((x for x in vias if x["id"] == via_id), None)
+    if not v:
+        return {"ok": False, "message": "Không tìm thấy via."}
+    app_id = re.sub(r"\s+", "", str(app_id or ""))
+    app_secret = re.sub(r"\s+", "", str(app_secret or ""))
+    if not re.fullmatch(r"\d{3,20}", app_id):
+        return {"ok": False, "message": "Meta App ID chỉ gồm chữ số (xem ở developers.facebook.com > App > Cài đặt cơ bản)."}
+    apps = load_via_apps()
+    old = apps.get(via_id) or {}
+    secret = app_secret or (old.get("app_secret", "") if old.get("app_id") == app_id else "")
+    if not secret:
+        return {"ok": False, "message": f"Nhập App Secret của app {app_id} cho via {v['name']}."}
+    if not re.fullmatch(r"[0-9A-Za-z]{16,64}", secret):
+        return {"ok": False, "message": "App Secret không đúng dạng (chuỗi chữ và số, thường 32 ký tự). Kiểm tra lại."}
+    if check:
+        s = cfg.load_settings()
+        try:
+            st, body = meta.app_credentials_check(app_id, secret, s.get("graph_version", "v27.0"),
+                                                  int(s.get("command_timeout_sec", 120)))
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return {"ok": False, "message": "Không kết nối được Meta để kiểm App ID/App Secret. Kiểm tra mạng rồi lưu lại."}
+        if st != 200 or not body.get("access_token"):
+            e = _err(st, body)
+            log.warning("VIA_APP_CHECK_FAILED via=%s status=%s", via_id, st)
+            return {"ok": False, "message": f"Via {v['name']}: Meta từ chối App ID {app_id} + App Secret này "
+                                            f"(lỗi {st}: {e.get('message', '')}). Chưa lưu - kiểm tra lại App Secret đúng của app {app_id}."}
+    apps[via_id] = {"app_id": app_id, "app_secret": secret}
+    _write_apps(apps)
+    if v.get("problem", "").startswith("App ID/App Secret"):
+        v["problem"] = ""
+        save_vias(vias)
+    log.info("VIA_APP_SAVED via=%s app_id=%s", via_id, app_id)
+    return {"ok": True, "message": f"Đã lưu App ID {app_id} + App Secret cho via {v['name']}"
+                                   + (" (Meta xác nhận khớp)." if check else ".")}
+
+
 # ---------------- quản lý via ----------------
 def add_via(name: str) -> dict[str, Any]:
     name = re.sub(r"\s+", " ", str(name or "")).strip()
@@ -107,7 +203,7 @@ def add_via(name: str) -> dict[str, Any]:
     vias.append(via)
     save_vias(vias)
     log.info("VIA_ADDED %s", via["id"])
-    return {"ok": True, "via": via, "message": f"Đã thêm via {name}. Bấm Thêm token via này để lấy token."}
+    return {"ok": True, "via": via, "message": f"Đã thêm via {name}. Nhập Meta App ID + App Secret của via này, bấm Lưu app, rồi Thêm token via này."}
 
 
 def rename_via(via_id: str, name: str) -> dict[str, Any]:
@@ -133,6 +229,9 @@ def delete_via(via_id: str) -> dict[str, Any]:
         toks.pop(pid, None)
         db.set_state(_meta_key(pid), "")
     cfg.save_tokens(toks)
+    apps = _read_apps()
+    if apps.pop(via_id, None) is not None:
+        _write_apps(apps)
     save_vias([x for x in vias if x["id"] != via_id])
     log.info("VIA_DELETED %s pages=%s", via_id, len(v.get("page_ids", [])))
     return {"ok": True, "message": f"Đã xóa via {v['name']} và token {len(v.get('page_ids', []))} Page của via này."}
@@ -161,10 +260,10 @@ def mark_via_problem(page_id: str, reason: str, message: str) -> str | None:
 
 # ---------------- trạng thái cho giao diện (không chứa token) ----------------
 def status() -> dict[str, Any]:
-    s = cfg.load_settings()
     vias = load_vias()
     toks = cfg.load_tokens()
     pages = cfg.load_pages()
+    apps = load_via_apps()
     out = []
     for v in vias:
         names = [p.get("page_name") or p["drive_folder"] for p in pages if str(p.get("page_id") or "") in v["page_ids"]]
@@ -174,15 +273,15 @@ def status() -> dict[str, Any]:
         left = (datetime.fromtimestamp(dae, db.VN_TZ) - datetime.now(db.VN_TZ)).days if dae else None
         level = "ERROR" if v.get("problem") or (left is not None and left < 0) else \
             "WARN" if (left is not None and left <= DATA_ACCESS_WARN_DAYS) or bad or not v["page_ids"] else "OK"
-        out.append({"id": v["id"], "name": v["name"], "page_count": sum(1 for pid in v["page_ids"] if toks.get(pid)),
+        a = apps.get(v["id"]) or {}
+        out.append({"id": v["id"], "name": v["name"], "app_id": a.get("app_id", ""),
+                    "app_secret_set": bool(a.get("app_secret")), "page_count": sum(1 for pid in v["page_ids"] if toks.get(pid)),
                     "pages": names, "bad_pages": bad, "last_exchange_at": v.get("last_exchange_at"),
                     "page_token_expiry": "Không hết hạn" if v["page_ids"] else None,
                     "data_access_until": _date(dae), "days_left": left,
                     "user_token_until": _date(v.get("user_expires_at")),
                     "problem": v.get("problem") or "", "level": level, "last_result": v.get("last_result")})
-    return {"app_id_set": bool(str(s.get("meta_app_id") or "").strip()),
-            "app_secret_set": bool(cfg.load_app_secret()), "app_secret_file": _secret_path(),
-            "required_scopes": list(REQUIRED_SCOPES), "vias": out}
+    return {"required_scopes": list(REQUIRED_SCOPES), "vias": out}
 
 
 def _fail(code: str, message: str) -> dict[str, Any]:
@@ -204,7 +303,7 @@ def check_page_token_long_lived(pid: str, token: str, app_id: str, secret: str, 
         return {"ok": False, "code": "TOKEN_NOT_VALID", "message": f"Meta báo token không hợp lệ: {msg}"}
     if str(d.get("app_id") or "") and str(d.get("app_id")) != str(app_id):
         return {"ok": False, "code": "TOKEN_OTHER_APP",
-                "message": f"Token thuộc app khác (App ID {d.get('app_id')}), không phải Meta App ID trong Cài đặt."}
+                "message": f"Token thuộc app khác (App ID {d.get('app_id')}), không phải App ID {app_id} của via này."}
     prof = str(d.get("profile_id") or "")
     if prof and prof != str(pid):
         return {"ok": False, "code": "TOKEN_WRONG_PAGE", "message": f"Token thuộc Page {prof}, không phải Page {pid}."}
@@ -230,8 +329,6 @@ def exchange_and_import(short_token: str, via_id: str = "") -> dict[str, Any]:
 
 def _run(short_token: str, via_id: str) -> dict[str, Any]:
     s = cfg.load_settings()
-    app_id = str(s.get("meta_app_id") or "").strip()
-    secret = cfg.load_app_secret()
     version = s.get("graph_version", "v27.0")
     timeout = int(s.get("command_timeout_sec", 120))
     vias = load_vias()
@@ -244,11 +341,11 @@ def _run(short_token: str, via_id: str) -> dict[str, Any]:
             vias = load_vias()
         via = vias[0]
     vname = via["name"]
+    app_id, secret = via_app(via["id"])   # App ID + App Secret RIÊNG của via này
     if not app_id:
-        return _fail("NO_APP_ID", "Chưa nhập Meta App ID (ô Meta App ID trong Cài đặt).")
+        return _fail("NO_APP_ID", f"Via {vname} chưa có Meta App ID. Nhập App ID + App Secret ở dòng của via {vname} rồi bấm Lưu app.")
     if not secret:
-        return _fail("NO_APP_SECRET", f"Chưa có App Secret. Mở file {_secret_path()} "
-                                      "bằng Notepad, dán App Secret vào 1 dòng rồi lưu. Không dán App Secret vào trình duyệt.")
+        return _fail("NO_APP_SECRET", f"Via {vname} chưa có App Secret. Nhập App Secret của app {app_id} ở dòng via {vname} rồi bấm Lưu app.")
     if not short_token:
         return _fail("NO_USER_TOKEN", f"Dán User token của via {vname} (lấy trong Graph API Explorer) vào ô trước.")
     try:
@@ -260,7 +357,8 @@ def _run(short_token: str, via_id: str) -> dict[str, Any]:
             if code == 190:
                 hint = "User token đã hết hạn hoặc sai - lấy token mới trong Graph API Explorer rồi bấm lại ngay."
             elif code in (1, 101) or "client_secret" in str(e.get("message", "")) or "app" in str(e.get("type", "")).lower():
-                hint = "Meta App ID hoặc App Secret không đúng - kiểm tra lại 2 giá trị này."
+                hint = (f"App ID {app_id} hoặc App Secret của via {vname} không đúng - sửa ở dòng via {vname}. "
+                        "User token phải tạo trong Graph API Explorer với ĐÚNG app này.")
             else:
                 hint = "Kiểm tra lại token và App."
             return _fail("EXCHANGE_FAILED", f"Via {vname} - bước 1 (đổi sang token dài hạn) lỗi {st}: "

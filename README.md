@@ -41,7 +41,7 @@ python -m venv .venv
 | `config/settings.yaml` | Cài đặt chung | App tự tạo khi lưu Cài đặt; giá trị mặc định nằm trong `app/config.py` |
 | `config/pages.yaml` | Danh sách Page | App tự tạo khi quét thư mục Drive |
 | `config/page_tokens.json` | Token Page của Meta | **Bí mật.** Lấy qua Cài đặt > Token theo via. Mẫu: `config/page_tokens.example.json` |
-| `config/meta_app_secret.txt` | App Secret của Meta App | **Bí mật.** Mở bằng Notepad, dán 1 dòng. Không dán vào trình duyệt |
+| `config/via_apps.json` | Meta App ID + App Secret **riêng của từng via** (nhập ở Cài đặt › Token theo via, nút Lưu app) | **Bí mật.** Không hiện lại trên màn hình, không ghi log |
 | `config/botcake_tokens.json` | Key Botcake Public API theo từng Page | **Bí mật.** Nhập trong Quản lý Page > Cài đặt Page |
 | `config/categories.yaml`, `config/faq.yaml` | Hashtag theo danh mục, câu trả lời FAQ | Có trong repo |
 
@@ -63,7 +63,15 @@ Kết quả: `desktop/dist/Setup ReelsAutoPoster.exe`. Hoặc chạy `tools\buil
 .venv\Scripts\python.exe tools\phat_hanh_ban_moi.py --notes "Mô tả thay đổi"
 ```
 
-Lệnh này tạo `manifest.json` + gói `.zip` trong `support_server/releases/`. App tự phục vụ thư mục này, nên nút **Cập nhật** thấy bản mới ngay. Nhớ tăng `VERSION` trong `app/version.py` trước.
+Lệnh này tạo `manifest.json` + gói `.zip` trong `support_server/releases/`. Nhớ tăng `VERSION` trong `app/version.py` trước.
+
+**Server cập nhật / nhận log nằm ngay trong app**, host là chính máy đang chạy (`http://127.0.0.1:<port>/support/...`), dữ liệu ở thư mục `support_server/`. Mỗi lần mở app, tool kiểm chứng rồi mới điền 2 URL vào config nội bộ (không hiện trong Cài đặt):
+- `UPDATE_MANIFEST_URL` chỉ được điền khi GET trả 200 + `manifest.json` hợp lệ (version, url, sha256).
+- `LOG_UPLOAD_URL` chỉ được điền khi POST kiểm tra trả 200 + mã biên nhận.
+
+Kiểm chứng không đạt thì 2 URL để trống, nút **Cập nhật** / **Gửi Log** báo "chưa có server", log không gửi đi đâu.
+
+Bản cập nhật được kiểm SHA256 trước khi cài, sao lưu bản cũ + SQLite, giữ nguyên `config/`, `data/`, token. Lỗi thì tự rollback.
 
 ## 6. Kiểm thử
 

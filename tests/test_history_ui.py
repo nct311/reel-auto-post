@@ -99,7 +99,7 @@ def test_5_log_and_posted_ui_fold():
 def test_6_slim_ui_folds_scroll_colors():
     import re as _re
     folds = _re.findall(r'class="card"[^>]*data-fold="(\w+)"', UI)
-    assert len(folds) == 11 and len(set(folds)) == len(folds)           # mọi khối đều Thu gọn / Mở rộng
+    assert len(folds) == 9 and len(set(folds)) == len(folds) and not {"health", "backup"} & set(folds)   # mọi khối đều Thu gọn / Mở rộng
     assert "setFold(card, saved === null ? card.dataset.defaultOpen === '1' : saved === '1')" in UI                         # mặc định thu gọn
     assert ".card[data-fold].closed .fb{display:none}" in UI and ".scroll{max-height:380px;overflow:auto" in UI
     for gone in ('id="sPages"', "Thử lại ở Lịch sử", "Mốc thời gian", "okFold", "LOG_SHORT", "#8A6100", "#FFF4D6\">"):

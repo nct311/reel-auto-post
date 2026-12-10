@@ -19,6 +19,7 @@ cfg.PAGES_FILE = TMP / "pages.yaml"
 cfg.TOKENS_FILE = TMP / "page_tokens.json"
 cfg.APP_SECRET_FILE = TMP / "meta_app_secret.txt"
 cfg.APP_SECRET_FILE.write_text("secret_for_test_123456", encoding="utf-8")
+auth.VIA_APPS_FILE = TMP / "via_apps.json"   # không đụng config thật
 db.DB_PATH = TMP / "app.db"
 db._initialized = False
 pub.TMP_DIR = TMP / "tmp"
@@ -146,6 +147,8 @@ def post_one(name, code):
 def test_1_add_two_vias_each_gets_only_its_pages():
     a = auth.add_via("Nick Lan")
     b = auth.add_via("Nick Hoa")
+    for v in (a, b):   # mỗi via 1 app riêng (test giả lập Meta cùng trả app 999)
+        assert auth.set_via_app(v["via"]["id"], "999", "secretfortest123456", check=False)["ok"]
     assert a["ok"] and b["ok"] and not auth.add_via("nick  lan")["ok"]  # trùng tên
     ra = auth.exchange_and_import("short-A", a["via"]["id"])
     assert ra["ok"]
@@ -173,6 +176,7 @@ def test_1_add_two_vias_each_gets_only_its_pages():
 
 def test_2_via_missing_scopes_is_rejected():
     x = auth.add_via("Nick Thiếu Quyền")
+    auth.set_via_app(x["via"]["id"], "999", "secretfortest123456", check=False)
     r = auth.exchange_and_import("short-X", x["via"]["id"])
     assert not r["ok"] and r["code"] == "MISSING_SCOPES" and "Nick Thiếu Quyền" in r["message"] \
         and "pages_manage_posts" in r["message"] and "pages_manage_engagement" in r["message"]

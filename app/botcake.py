@@ -27,8 +27,8 @@ STALE = "BOTCAKE_STALE"          # link đã đổi sau khi tạo gói
 SKIPPED = "BOTCAKE_SKIPPED"      # Page tắt Botcake
 
 STATUS_LABEL = {
-    PENDING: "Chưa tạo gói", FILLED: "Đã điền Botcake", EXPORTED: "Đã xuất gói - chờ điền tay",
-    MANUAL: "Đã điền tay", FAILED: "Lỗi điền", STALE: "Txt đã đổi - phải tạo lại gói",
+    PENDING: "Chờ điền Botcake", FILLED: "Đã điền Botcake", EXPORTED: "Đã xuất gói - chờ điền tay",
+    MANUAL: "Đã điền tay", FAILED: "Lỗi điền", STALE: "Link đã đổi - phải tạo lại gói",
     SKIPPED: "Page tắt Botcake",
 }
 

@@ -73,8 +73,9 @@ def test_2_save_validates_and_builds_caption():
     assert not links.save("khong-co", "9.12.1", SHORT)["ok"]
     r = links.save(PAGE["drive_folder"], "9.12.1", SHORT)
     assert r["ok"] and r["status"] == "Sẵn sàng đăng" and r["product_name"] == "Áo len Cardigan cổ chữ V"
-    first, main = r["caption"].split("\n", 1)
-    assert first == f"Link mua giảm 20%: {SHORT}"
+    main, last = r["caption"].rsplit("\n", 1)
+    assert last == f"Link mua giảm 20%: {SHORT}"                      # dòng link ở CUỐI caption, sau hashtag
+    assert main.split("\n")[-1].startswith("#") and "Link mua" not in main
     assert len(main) == r["caption_len"] < 150 and len(r["hashtags"]) == 6 and "Áo len Cardigan" in main
     assert r["comment"].startswith(f"Link mua giảm 20%: {SHORT}")
     row = db.get_link(PAGE["drive_folder"], "9.12.1")
@@ -149,7 +150,7 @@ def test_6_paste_sets_block_splits_and_builds_comment():
             {"set_no": 3, "links": [{"name": "Quần jean ống rộng", "url": "https://s.shopee.vn/DDD444"}]}]
     assert r["sets"] == want and r["set_count"] == 3 and r["link_count"] == 4
     assert r["url"] == SHORT and r["product_name"] == "Áo len Cardigan cổ chữ V"   # link chính = đầu Set 1
-    assert r["caption"].split("\n", 1)[0] == f"Link mua giảm 20%: {SHORT}"
+    assert r["caption"].rsplit("\n", 1)[-1] == f"Link mua giảm 20%: {SHORT}"
     assert r["comment"] == (f"Link mua giảm 20%: {SHORT}\n\nSet 1:\nÁo mẫu trái: {SHORT}\n"
                             "Áo mẫu phải: https://s.shopee.vn/BBB222\n\nSet 2:\nÁo chấm bi: https://s.shopee.vn/CCC333\n\n"
                             "Set 3:\nQuần jean ống rộng: https://s.shopee.vn/DDD444")
@@ -212,7 +213,8 @@ def test_7_real_post_sends_comment_with_all_sets():
                   "Áo chấm bi: https://s.shopee.vn/CCC333", "Set 3:", "Quần jean ống rộng: https://s.shopee.vn/DDD444"):
             assert x in sent["comment"], x
         assert sent["comment"].index("Set 1:") < sent["comment"].index("Set 2:") < sent["comment"].index("Set 3:")
-        assert sent["caption"].split("\n")[0] == f"Link mua giảm 20%: {SHORT}"
+        assert sent["caption"].split("\n")[-1] == f"Link mua giảm 20%: {SHORT}"   # caption lên FB: link ở cuối
+        assert sent["caption"].split("\n")[-2].startswith("#")
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():
@@ -247,13 +249,13 @@ def test_8_manual_caption_edit_save_and_post_exact():
     mine = "Set đồ đi chơi cuối tuần siêu xinh 💖\n👇 Đủ link ở bình luận\n#ShopeeVN #OOTD #AoLen #DiChoi"
     r = links.save(folder, code, SETS_TEXT, mine)
     assert r["ok"] and r["caption_manual"] and r["caption_main"] == mine
-    assert r["caption"] == f"Link mua giảm 20%: {SHORT}\n{mine}"
+    assert r["caption"] == f"{mine}\nLink mua giảm 20%: {SHORT}"
     assert db.get_link(folder, code)["manual_caption"] == mine
     # mở lại / ghép lại không sinh caption mới đè lên
     row = next(x for x in links.list_for_day("2026-12-10")["rows"] if x["code"] == code and x["page_folder"] == folder)
     assert row["caption_manual"] and row["caption_main"] == mine
     m = next(x for x in match_service.match_one_page(folder, 10, 12)["rows"] if x["code"] == code)
-    assert m["status"] == "READY" and m["caption"]["text"] == f"Link mua giảm 20%: {SHORT}\n{mine}"
+    assert m["status"] == "READY" and m["caption"]["text"] == f"{mine}\nLink mua giảm 20%: {SHORT}"
     assert cap_mod.check_manual("Link mua giảm 20%: x\n" + "C" * 150) is None   # dòng link không tính vào 150
 
     # 4) đăng thật (Meta giả lập): caption lên Facebook đúng y caption đã sửa
@@ -288,7 +290,7 @@ def test_8_manual_caption_edit_save_and_post_exact():
         pub.publisher.run_due_once()
         job = db.get_job(e["job"]["id"])
         assert job["status"] == pub.PIN_AUTO_DONE, (job["status"], job["error_message"])
-        assert sent["caption"] == f"Link mua giảm 20%: {SHORT}\n{mine}", sent["caption"]
+        assert sent["caption"] == f"{mine}\nLink mua giảm 20%: {SHORT}", sent["caption"]
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():

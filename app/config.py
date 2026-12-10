@@ -19,7 +19,7 @@ LOG_DIR = Path(os.environ["RAP_LOG_DIR"]) if os.environ.get("RAP_LOG_DIR") else 
 SETTINGS_FILE = CONFIG_DIR / "settings.yaml"
 PAGES_FILE = CONFIG_DIR / "pages.yaml"
 TOKENS_FILE = CONFIG_DIR / "page_tokens.json"   # PAGE_TOKENS_JSON
-APP_SECRET_FILE = CONFIG_DIR / "meta_app_secret.txt"  # chỉ chủ shop mở bằng Notepad dán vào, không nhập qua trình duyệt
+APP_SECRET_FILE = CONFIG_DIR / "meta_app_secret.txt"  # CŨ (trước 10/12/2026): chỉ đọc 1 lần để chép sang từng via rồi xóa
 FAQ_FILE = CONFIG_DIR / "faq.yaml"
 CATEGORIES_FILE = CONFIG_DIR / "categories.yaml"
 
@@ -176,7 +176,8 @@ def save_tokens(tokens: dict[str, str]) -> None:
 
 
 def load_app_secret() -> str:
-    """App Secret chỉ đọc phía server: biến môi trường META_APP_SECRET hoặc file config/meta_app_secret.txt."""
+    """CHỈ dùng khi nâng cấp: đọc App Secret chung cũ (biến môi trường META_APP_SECRET hoặc file
+    config/meta_app_secret.txt) để chép sang via đã có. Đổi token luôn dùng secret của từng via (auth.via_app)."""
     v = os.environ.get("META_APP_SECRET", "").strip()
     if v:
         return v

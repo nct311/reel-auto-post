@@ -18,12 +18,13 @@ TMP = Path(tempfile.mkdtemp(prefix="rap_auth_"))
 cfg.PAGES_FILE = TMP / "pages.yaml"
 cfg.TOKENS_FILE = TMP / "page_tokens.json"
 cfg.APP_SECRET_FILE = TMP / "meta_app_secret.txt"
+auth.VIA_APPS_FILE = TMP / "via_apps.json"   # không đụng config thật
 db.DB_PATH = TMP / "app.db"
 db._initialized = False
 _real = cfg.load_settings
 cfg.load_settings = lambda: {**_real(), "meta_app_id": "999", "graph_version": "v27.0"}
 
-SECRET = "appsecret_abcdef123456"
+SECRET = "appsecretabcdef123456"
 SHORT, LONG = "EAAshortUSERtoken000000000001", "EAAlongUSERtoken0000000000002"
 PT = {"111": "EAApage111tokenXXXXXXXXXXXXXX", "222": "EAApage222tokenXXXXXXXXXXXXXX",
       "333": "EAApage333tokenXXXXXXXXXXXXXX", "444": "EAApage444tokenXXXXXXXXXXXXXX"}
@@ -76,7 +77,8 @@ def setup():
     db.set_state("vias", "[]")
     for k in ("111", "222", "333", "444"):
         db.set_state("token_meta:" + k, "")
-    for f in (cfg.TOKENS_FILE, cfg.APP_SECRET_FILE):
+    db.set_state("via_apps_migrated", "x")
+    for f in (cfg.TOKENS_FILE, cfg.APP_SECRET_FILE, auth.VIA_APPS_FILE):
         f.unlink(missing_ok=True)
     cfg.save_pages([
         {"drive_folder": "8.Chị Em Phối Đồ", "page_name": "Chị Em Phối Đồ", "page_id": "111", "enabled": True, "slots": [1, 2]},
@@ -86,6 +88,13 @@ def setup():
     ], deleted=[], deleted_configs={})
 
 
+def give_app(app_id="999", secret=None):
+    """Via 1 (tự tạo như khi chủ shop bấm đổi token lần đầu) có App ID + App Secret riêng."""
+    if not auth.load_vias():
+        auth.add_via("Via 1")
+    return auth.set_via_app(auth.load_vias()[0]["id"], app_id, secret or SECRET, check=False)
+
+
 def by_folder(r):
     return {x["drive_folder"]: x for x in r["results"]}
 
@@ -93,16 +102,21 @@ def by_folder(r):
 def test_1_needs_app_id_secret_and_token():
     setup()
     r = auth.exchange_and_import(SHORT)
-    assert not r["ok"] and r["code"] == "NO_APP_SECRET" and "trình duyệt" in r["message"]
-    cfg.APP_SECRET_FILE.write_text("# dán App Secret bên dưới\n" + SECRET + "\n", encoding="utf-8")
-    assert cfg.load_app_secret() == SECRET
+    assert not r["ok"] and r["code"] == "NO_APP_ID" and "Via 1" in r["message"] and "Lưu app" in r["message"]
+    # file App Secret chung cũ: chỉ chép 1 lần sang via đã có rồi XÓA file (chốt 10/12/2026)
+    cfg.APP_SECRET_FILE.write_text(SECRET, encoding="utf-8")
+    assert auth.via_app(auth.load_vias()[0]["id"]) == ("999", SECRET) and not cfg.APP_SECRET_FILE.exists()
+    auth.add_via("Via mới")
+    assert auth.via_app(auth.load_vias()[1]["id"]) == ("", "")             # via mới không dùng app chung
+    auth.delete_via(auth.load_vias()[1]["id"])
+    assert give_app()["ok"]
     assert auth.exchange_and_import("")["code"] == "NO_USER_TOKEN"
     assert not CALLS
 
 
 def test_2_two_step_exchange_and_verification():
     setup()
-    cfg.APP_SECRET_FILE.write_text(SECRET, encoding="utf-8")
+    give_app()
     r = auth.exchange_and_import("  " + SHORT + " ")
     assert r["ok"], r
     # bước 1 dùng App Secret + short token, bước 2 dùng LONG-lived user token (không dùng short)
@@ -126,7 +140,7 @@ def test_2_two_step_exchange_and_verification():
 
 def test_3_short_lived_page_token_is_rejected():
     setup()
-    cfg.APP_SECRET_FILE.write_text(SECRET, encoding="utf-8")
+    give_app()
     DEBUG["111"] = {"expires_at": int(time.time()) + 3600}
     r = auth.exchange_and_import(SHORT)
     t = by_folder(r)["8.Chị Em Phối Đồ"]
@@ -136,7 +150,7 @@ def test_3_short_lived_page_token_is_rejected():
 
 def test_4_other_checks_from_debug_token():
     setup()
-    cfg.APP_SECRET_FILE.write_text(SECRET, encoding="utf-8")
+    give_app()
     DEBUG["111"] = {"is_valid": False, "error": {"message": "bad"}}
     DEBUG["333"] = {"app_id": "12345"}
     r = by_folder(auth.exchange_and_import(SHORT))
@@ -147,14 +161,14 @@ def test_4_other_checks_from_debug_token():
 
 def test_5_expired_short_user_token_message():
     setup()
-    cfg.APP_SECRET_FILE.write_text(SECRET, encoding="utf-8")
+    give_app()
     r = auth.exchange_and_import("EAAold")
     assert not r["ok"] and r["code"] == "EXCHANGE_FAILED" and "Graph API Explorer" in r["message"]
 
 
 def test_6_page_token_info_levels():
     setup()
-    cfg.APP_SECRET_FILE.write_text(SECRET, encoding="utf-8")
+    give_app()
     auth.exchange_and_import(SHORT)
     pages = {p["drive_folder"]: p for p in cfg.load_pages()}
     ok = auth.page_token_info(pages["8.Chị Em Phối Đồ"])
@@ -203,9 +217,11 @@ def test_8_manual_token_paste_blocked_and_logs_masked():
     out = buf.getvalue()
     assert SECRET not in out and SHORT not in out and PT["111"] not in out
     ui = Path("app/static/index.html").read_text(encoding="utf-8")
-    assert 'id="pmTok"' not in ui and "Không dán App Secret vào trình duyệt" in ui
+    assert 'id="pmTok"' not in ui
     import re
-    assert not [i for i in re.findall(r"<input[^>]*>", ui) if "secret" in i.lower()]  # không có ô nhập App Secret
+    # App Secret chỉ nhập ở dòng từng via: ô password, không tự điền, không bao giờ trả lại giao diện
+    secs = [i for i in re.findall(r"<input[^>]*>", ui) if "secret" in i.lower()]
+    assert len(secs) == 1 and 'type="password"' in secs[0] and "data-viasec" in secs[0] and 'autocomplete="new-password"' in secs[0]
 
 
 if __name__ == "__main__":
