@@ -161,7 +161,7 @@ def test_7_post_now_before_day_plan_exists_shows_job():
 def test_6_ui_has_collapse_and_post_now():
     ui = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html").read_text(encoding="utf-8")
     for x in ('id="lkSavedToggle">Mở rộng', 'id="lkSavedBody" class="hidden"', 'id="lkSavedNow"', "data-lknow",
-              'type="datetime-local"', "data-lkattime", "/api/schedule/time", "/api/schedule/post-now"):
+              'id="atPop"', 'id="atOk">Xác nhận', "lkAtEdit", "data-lkattime", "/api/schedule/time", "/api/schedule/post-now"):
         assert x in ui, x
 
 

@@ -1,4 +1,4 @@
-"""Key Botcake Public API theo từng Page + chỉ 3 endpoint đã kiểm chứng. HTTP giả lập, không gọi mạng.
+"""Key Botcake Public API theo từng Page + chỉ endpoint có trong OpenAPI botcake.yaml. HTTP giả lập, không gọi mạng.
 Chạy: .venv\Scripts\python.exe -m tests.test_botcake_api"""
 import io
 import json
@@ -35,7 +35,7 @@ class Resp(io.BytesIO):
 def fake_urlopen(req, timeout=0):
     CALLS.append((req.get_method(), req.full_url, dict(req.header_items()), req.data))
     status, body = REPLY.get(req.full_url, (200, {"success": True, "keywords": []}))
-    if status != 200:
+    if status not in (200, 201):
         raise urllib.error.HTTPError(req.full_url, status, "x", {}, io.BytesIO(json.dumps(body).encode()))
     return Resp(status, body)
 
@@ -77,13 +77,43 @@ def test_3_keys_are_per_page():
 
 
 def test_4_only_documented_endpoints():
+    """Chỉ list_keywords, create_flow, create_keyword (lệnh mới), set_keyword_status; không dùng lệnh deprecated."""
     REPLY.clear()
-    bc.update_keyword(PID, KEY, 646, {"flow_id": 23})
+    REPLY[f"{bc.BASE}/{PID}/flows"] = (201, {"success": True, "data": {"flow_id": 77, "name": "x"}})
+    REPLY[URL] = (201, {"success": True, "data": {"id": 901, "active": False}})
+    REPLY[f"{URL}/901/status"] = (200, {"success": True, "data": {"id": 901, "active": True}})
+    assert bc.create_flow(PID, KEY, "Váy 9.12.2", "Dạ link", "Mua ngay", "https://s.shopee.vn/A") == "77"
     m, url, h, data = CALLS[-1]
-    assert m == "POST" and url == URL + "/update" and json.loads(data) == {"keyword_id": 646, "update": {"flow_id": 23}}
+    body = json.loads(data)
+    assert m == "POST" and url.endswith("/flows") and "send_method" not in body
+    assert body["blocks"][0]["cards"][0]["buttons"][0] == {"type": "url", "title": "Mua ngay", "url": "https://s.shopee.vn/A"}
+    assert h.get("Access-token") == KEY
+    assert bc.create_keyword(PID, KEY, ["váy dài"], "77") == "901"
+    m, url, h, data = CALLS[-1]
+    assert url == URL and json.loads(data) == {"match_type": "contains", "phrases": ["váy dài"], "flow_id": 77,
+                                               "audience": "customer", "repeat": "always"}
+    bc.set_keyword_active(PID, KEY, "901")
+    m, url, h, data = CALLS[-1]
+    assert url == URL + "/901/status" and json.loads(data) == {"active": True}
+    # 200 thay vì 201 khi tạo -> KHÔNG coi là thành công
+    REPLY[f"{bc.BASE}/{PID}/flows"] = (200, {"success": True, "data": {"flow_id": 78}})
+    try:
+        bc.create_flow(PID, KEY, "n", "t", "Mua ngay", "https://s.shopee.vn/A")
+        raise AssertionError("200 phải bị từ chối")
+    except bc.BotcakeError as e:
+        assert e.code == "BOTCAKE_HTTP_200"
+    # lỗi dạng envelope -> mã lỗi = error_code của Botcake
+    REPLY[URL] = (422, {"success": False, "error_code": "keyword_limit_reached", "message": "300",
+                        "llm_hint": "", "retryable": False})
+    try:
+        bc.create_keyword(PID, KEY, ["a"], "77")
+        raise AssertionError("phải lỗi")
+    except bc.BotcakeError as e:
+        assert e.code == "keyword_limit_reached" and e.http_status == 422
     src = Path("app/botcake_api.py").read_text(encoding="utf-8")
-    paths = set(re.findall(r'_request\("(?:GET|POST)", page_id, "([^"]+)"', src))
-    assert paths == {"keywords", "keywords/create", "keywords/update"}, paths
+    paths = set(re.findall(r'_request\("(?:GET|POST)", page_id, f?"([^"]+)"', src))
+    assert paths == {"keywords", "flows", "keywords/{keyword_id}/status"}, paths
+    assert "keywords/create" not in src.split('"""', 2)[2] and "keywords/update" not in src.split('"""', 2)[2]
 
 
 if __name__ == "__main__":

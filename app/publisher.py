@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from . import botcake_push
 from . import config as cfg
 from . import caption as caption_mod
 from . import db
@@ -474,7 +475,9 @@ def _after_finish(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[st
     # Giãn cách tối thiểu giữa 2 Reel thật (kể cả bài tạo tay); giờ kế hoạch của Scheduler đã có jitter 10-25 phút.
     db.set_state("next_real_post_at", _fmt(_now() + timedelta(minutes=int(s.get("jitter_min", 10)))))
     log.info("REEL_POSTED job=%s page=%s code=%s post=%s", job["id"], job["page_folder"], job["code"], ref)
-    return _comment_step(job, s, token)
+    job = _comment_step(job, s, token)
+    botcake_push.auto_after_post(job, s)  # có post_id -> tự tạo flow + keyword Botcake (Page bật tự đẩy)
+    return job
 
 
 def _comment_step(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[str, Any]:

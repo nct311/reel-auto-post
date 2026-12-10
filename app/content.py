@@ -94,12 +94,3 @@ def mark_manual(folder: str, code: str) -> dict[str, Any]:
     db.set_pack_status(folder, code, bc.MANUAL, manual_at=db.now_iso())
     log.info("BOTCAKE_MANUAL page=%s code=%s", folder, code)
     return {"ok": True, "status": bc.MANUAL, "message": "Đã ghi nhận: gói đã được điền tay vào Botcake."}
-
-
-def push_pack(folder: str, code: str) -> dict[str, Any]:
-    """Chế độ A - chỉ khi đã kiểm chứng kênh chính thức. Hiện chưa có kênh nào được kiểm chứng."""
-    s = cfg.load_settings()
-    if not s.get("botcake_verified") or s.get("botcake_mode") != "AUTO_IF_VERIFIED":
-        return {"ok": False, "message": "Kênh điền Botcake chưa kiểm chứng - chỉ xuất được gói để điền tay."}
-    return {"ok": False, "message": "Kênh điền tự động chưa được lập trình: cần thông tin kênh nhập file / API chính "
-                                    "thức của Botcake đã kiểm chứng ở Phase 0."}

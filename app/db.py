@@ -98,6 +98,10 @@ CREATE TABLE IF NOT EXISTS botcake_packs (
     file_path     TEXT,
     exported_at   TEXT,
     manual_at     TEXT,
+    flow_id       TEXT,
+    keyword_id    TEXT,
+    push_error    TEXT,
+    filled_at     TEXT,
     updated_at    TEXT NOT NULL,
     PRIMARY KEY (page_folder, code)
 );
@@ -210,6 +214,11 @@ def connect() -> sqlite3.Connection:
             if "manual_caption" not in lcols:  # caption sửa tay trong form Nhập link (09/12/2026)
                 conn.execute("ALTER TABLE post_links ADD COLUMN manual_caption TEXT NOT NULL DEFAULT ''")
                 conn.commit()
+            bcols = {r[1] for r in conn.execute("PRAGMA table_info(botcake_packs)")}
+            for c in ("flow_id", "keyword_id", "push_error", "filled_at"):  # tự đẩy flow + keyword (10/12/2026)
+                if c not in bcols:
+                    conn.execute(f"ALTER TABLE botcake_packs ADD COLUMN {c} TEXT")
+                    conn.commit()
             if "comment_wait_tries" not in cols:  # số lần chờ Reel sẵn sàng nhận comment (#100/33)
                 conn.execute("ALTER TABLE post_jobs ADD COLUMN comment_wait_tries INTEGER NOT NULL DEFAULT 0")
                 conn.commit()
@@ -395,7 +404,8 @@ def upsert_pack_draft(page_folder: str, code: str, clip_id: str, status: str, dr
 
 
 def set_pack_status(page_folder: str, code: str, status: str, **fields: Any) -> None:
-    allowed = {"exported_hash", "file_path", "exported_at", "manual_at"}
+    allowed = {"exported_hash", "file_path", "exported_at", "manual_at", "flow_id", "keyword_id", "push_error",
+               "filled_at"}
     sets, args = ["status=?", "updated_at=?"], [status, now_iso()]
     for k, v in fields.items():
         if k in allowed:
@@ -593,3 +603,10 @@ def metrics_since(since: str) -> list[dict[str, Any]]:
 def jobs_between(start: str, end: str) -> list[dict[str, Any]]:
     return [dict(r) for r in _q("SELECT * FROM post_jobs WHERE run_at>=? AND run_at<? ORDER BY run_at",
                                 (start, end))]
+
+
+def posted_job_for(page_folder: str, code: str) -> dict[str, Any] | None:
+    """Bài đã đăng THẬT (có post_id thật, không phải video:...) của Page + mã đó, mới nhất."""
+    rows = _q("SELECT * FROM post_jobs WHERE page_folder=? AND code=? AND dry_run=0 AND post_id IS NOT NULL "
+              "AND post_id NOT LIKE 'video:%' ORDER BY created_at DESC LIMIT 1", (page_folder, code))
+    return dict(rows[0]) if rows else None

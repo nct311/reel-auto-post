@@ -135,6 +135,11 @@
   td .badge{white-space:normal}
   .atw,.actw{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
   .atw .inp{flex:1 1 150px}
+  .atBtn{flex:1 1 150px;max-width:190px;text-align:left;background:#fff;border:1px solid var(--line,#d0d5dd);border-radius:6px;padding:3px 6px;cursor:pointer;font:inherit;color:inherit}
+  .atBtn.edited{border-color:var(--blue,#1877f2);box-shadow:0 0 0 1px var(--blue,#1877f2)}
+  #atPop{position:fixed;z-index:20;background:#fff;border:1px solid #d0d5dd;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:10px;display:none;width:min(260px,92vw)}
+  #atPop .row{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+  #atPop input[type=date]{flex:1 1 140px}
   .cSet{max-width:0;width:28%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .cAct{width:1%}
   .actw button{white-space:nowrap}
@@ -268,6 +273,14 @@
     </div>
   </section>
 
+  <!-- khung chọn giờ hẹn riêng (có nút Xác nhận) -->
+  <div id="atPop" role="dialog" aria-label="Chọn ngày giờ đăng">
+    <b>Chọn ngày giờ đăng</b>
+    <div class="row"><input type="date" id="atDate"></div>
+    <div class="row">Giờ <select id="atH"></select> : <select id="atM"></select></div>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn-secondary" id="atCancel">Hủy</button><button type="button" class="btn-primary" id="atOk">Xác nhận</button></div>
+  </div>
+
   <!-- popup Cài đặt Page -->
   <div id="pageModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:8;align-items:center;justify-content:center">
     <div class="card" style="width:min(520px,92vw);margin:0">
@@ -286,6 +299,7 @@
         <button class="btn-secondary" id="pmBcSave">Lưu &amp; kiểm tra</button>
       </div>
       <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBcCheck">Kiểm tra lại key</button><button class="btn-secondary" id="pmBcDel">Xóa key</button></div>
+      <label style="display:block;margin-top:8px"><input type="checkbox" id="pmBcAuto"> Tự đẩy lên Botcake sau khi đăng (tạo flow + keyword và bật)</label>
       <div class="row" style="margin-top:14px;justify-content:flex-end">
         <button class="btn-danger" id="pmDel" style="margin-right:auto">Xóa Page khỏi app</button>
         <button class="btn-secondary" id="pmCancel">Hủy</button>
@@ -644,7 +658,7 @@ function openPageModal(f){
   $('#pmTitle').textContent = 'Cài đặt: ' + p.page_name;
   $('#pmId').value = p.page_id || '';
   const sl = p.slots || [1,2];
-  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false;
+  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = !!p.botcake_auto;
   const ti = p.token_info || {};
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
@@ -680,7 +694,7 @@ $('#pmSave').onclick = e => busy(e.target, async () => {
   const slots = [$('#pmS1').checked && 1, $('#pmS2').checked && 2].filter(Boolean);
   const p = pagesData.find(x => x.drive_folder === pmFolder);
   if(p.enabled !== false && !slots.length){ toast('Page đang bật phải có ít nhất 1 buổi.'); return; }
-  await api('/api/pages/update', {method:'POST', body: JSON.stringify({drive_folder: pmFolder, page_id: $('#pmId').value, slots, botcake_enabled: $('#pmBc').checked})});
+  await api('/api/pages/update', {method:'POST', body: JSON.stringify({drive_folder: pmFolder, page_id: $('#pmId').value, slots, botcake_enabled: $('#pmBc').checked, botcake_auto: $('#pmBcAuto').checked})});
   $('#pageModal').style.display = 'none'; toast('Đã lưu ' + pmFolder); loadPages();
 });
 
@@ -1035,16 +1049,23 @@ async function loadHistory(){
   // Mỗi dòng: giờ, Page, mã, trạng thái (+ lỗi 1 dòng), post_id, nút. Bấm dòng mở chi tiết.
   patchRows($('#histRows'), h.rows, j => j.id, j => `<td class="small nw">${esc(j.run_at.slice(5,16))}</td><td>${esc(j.page_name)}</td><td>${esc(j.code)}</td>
     <td><span class="badge ${JB[j.status]||'b-grey'}">${esc(j.label)}</span>${j.error_message?`<div class="err1">${esc(j.error_message)}</div>`:''}
-      <div class="det">${j.error_message?`<div style="color:var(--red)">${esc(j.error_message)}</div>`:''}${j.guide?`<div style="color:var(--green)">→ ${esc(j.guide)}</div>`:''}${j.error_code?`<div class="muted">Mã: ${esc(j.error_code)}</div>`:''}${POSTED_ST.includes(j.status)?`<div>${firstText(j)} · ${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>`:''}<div class="muted">Clip: ${esc(j.clip_name||'')} · giờ ${esc(j.run_at)}</div></div></td>
+      <div class="det">${j.error_message?`<div style="color:var(--red)">${esc(j.error_message)}</div>`:''}${j.guide?`<div style="color:var(--green)">→ ${esc(j.guide)}</div>`:''}${j.error_code?`<div class="muted">Mã: ${esc(j.error_code)}</div>`:''}${POSTED_ST.includes(j.status)?`<div>${firstText(j)} · ${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>`:''}${j.botcake?`<div>Botcake: ${esc(j.botcake.label)}${j.botcake.keyword_id?` · keyword ${esc(j.botcake.keyword_id)}`:''}${j.botcake.error?` <span style="color:var(--red)">· ${esc(j.botcake.error)}</span>`:''}</div>`:''}<div class="muted">Clip: ${esc(j.clip_name||'')} · giờ ${esc(j.run_at)}</div></div></td>
     <td class="small" style="word-break:break-all">${esc(j.post_id||'-')}</td>
-    <td class="nw">${REPOST_ST.includes(j.status)?`<button class="btn-secondary" data-hre="${esc(j.id)}">Đăng lại</button> `:''}${DEL_BLOCK.includes(j.status)?'':`<button class="btn-secondary" data-hdel="${esc(j.id)}">Xóa</button>`}</td>`,
+    <td class="nw">${j.botcake&&j.botcake.status!=='BOTCAKE_FILLED'?`<button class="btn-secondary" data-hbc="${esc(j.id)}" data-f="${esc(j.page_folder)}" data-c="${esc(j.code)}">Đẩy Botcake</button> `:''}${REPOST_ST.includes(j.status)?`<button class="btn-secondary" data-hre="${esc(j.id)}">Đăng lại</button> `:''}${DEL_BLOCK.includes(j.status)?'':`<button class="btn-secondary" data-hdel="${esc(j.id)}">Xóa</button>`}</td>`,
     '<tr><td colspan="6" class="muted">Không có bài nào khớp bộ lọc.</td></tr>');
 }
 const REPOST_ST = ['CANCELLED','FAILED','COMMENT_FAILED'], DEL_BLOCK = ['QUEUED','POSTING','RETRY_WAIT'];
 const histReload = () => { histStamp = null; return refreshHistory(true); };
 // 1 bộ lắng nghe cho cả bảng (dòng được vá lại không làm mất nút)
 $('#histRows').addEventListener('click', e => {
-  const del = e.target.closest('[data-hdel]'), re = e.target.closest('[data-hre]');
+  const del = e.target.closest('[data-hdel]'), re = e.target.closest('[data-hre]'), hbc = e.target.closest('[data-hbc]');
+  if(hbc){
+    busy(hbc, async () => {
+      try { const r = await api('/api/botcake/push', {method:'POST', body: JSON.stringify({page: hbc.dataset.f, code: hbc.dataset.c})}); toast(r.message); }
+      finally { await histReload(); }
+    });
+    return;
+  }
   if(!del && !re){ const tr = e.target.closest('tr[data-k]'); if(tr) tr.classList.toggle('open'); return; }
   if(del){
     dlg('<h2>Xóa dòng log này?</h2><p>Chỉ xóa hiển thị trong app, không xóa Reel đã đăng trên Facebook.</p>', [
@@ -1150,6 +1171,24 @@ $('#btnMatch').onclick = e => busy(e.target, async () => {
 // ---- Nhập link Shopee: dán 1 lần, tool tự làm caption + hashtag + đăng theo lịch
 let lkData = null;
 const lkOpen = new Set();
+// Giờ hẹn riêng: khung chọn ngày + giờ + phút có nút Xác nhận. Giờ đã chọn nhưng chưa Lưu được giữ trong
+// lkAtEdit nên bảng tự tải lại (8 giây/lần) không xóa mất.
+const lkAtEdit = {};
+let atKey = null;
+function atShow(v){ return v ? `${v.slice(8,10)}/${v.slice(5,7)}/${v.slice(0,4)} ${v.slice(11,16)}` : '—'; }
+function atOpen(b){
+  const pop = $('#atPop'), v = b.dataset.v || '';
+  atKey = b.dataset.lkat;
+  $('#atDate').value = v.slice(0,10);
+  $('#atH').innerHTML = Array.from({length:24}, (_, i) => `<option>${String(i).padStart(2,'0')}</option>`).join('');
+  $('#atM').innerHTML = Array.from({length:60}, (_, i) => `<option>${String(i).padStart(2,'0')}</option>`).join('');
+  $('#atH').value = v.slice(11,13) || '08'; $('#atM').value = v.slice(14,16) || '00';
+  const r = b.getBoundingClientRect();
+  pop.style.display = 'block';
+  pop.style.left = Math.max(4, Math.min(r.left, innerWidth - pop.offsetWidth - 4)) + 'px';
+  pop.style.top = (r.bottom + pop.offsetHeight + 4 < innerHeight ? r.bottom + 4 : Math.max(4, r.top - pop.offsetHeight - 4)) + 'px';
+}
+function atClose(){ $('#atPop').style.display = 'none'; atKey = null; }
 function lkSets(r){
   if(!r.sets || !r.sets.length) return '';
   return `<table style="margin-top:6px;background:#fff"><thead><tr><th>Set</th><th>Tên sản phẩm</th><th>Link Shopee</th></tr></thead><tbody>`
@@ -1170,7 +1209,7 @@ function renderLinks(){
   $('#lkRows').innerHTML = rows.length ? rows.map(r => {
     const k = r.page_folder + '|' + r.code, wait = r.status === 'Chờ link', badge = r.done ? (/Đã đăng|Đã mô phỏng/.test(r.status) ? 'b-green' : 'b-grey') : (wait ? 'b-grey' : 'b-green');
     const atCell = r.can_reschedule && r.planned_full
-      ? `<div class="atw"><input type="datetime-local" class="inp" data-lkat="${esc(k)}" value="${esc(r.planned_full.slice(0,16).replace(' ','T'))}" style="width:100%;max-width:190px;padding:3px 4px">`
+      ? `<div class="atw"><button type="button" class="atBtn${lkAtEdit[k]?' edited':''}" data-lkat="${esc(k)}" data-v="${esc(lkAtEdit[k] || r.planned_full.slice(0,16).replace(' ','T'))}" title="Bấm để chọn ngày giờ">${esc(atShow(lkAtEdit[k] || r.planned_full.slice(0,16).replace(' ','T')))}</button>`
         + ` <button class="btn-secondary" data-lkattime="${esc(k)}" title="Lưu giờ đăng riêng cho bài này">Lưu giờ</button></div>`
         + (r.custom_time ? '<div class="small muted">giờ hẹn riêng</div>' : '')
       : esc(r.planned_at||'');
@@ -1185,11 +1224,15 @@ function renderLinks(){
   document.querySelectorAll('[data-lknow]').forEach(b => b.onclick = () => lkPostNow(b, ...b.dataset.lknow.split('|')));
   document.querySelectorAll('[data-lkattime]').forEach(b => b.onclick = () => busy(b, async () => {
     const k = b.dataset.lkattime, [page_folder, code] = k.split('|');
-    const at = document.querySelector(`[data-lkat="${CSS.escape(k)}"]`).value;
+    const at = lkAtEdit[k] || document.querySelector(`[data-lkat="${CSS.escape(k)}"]`).dataset.v;
     if(!at){ toast('Chọn ngày và giờ đăng.'); return; }
     const res = await api('/api/schedule/time', {method:'POST', body: JSON.stringify({page_folder, code, at})});
-    toast(res.message); loadLinks();
+    delete lkAtEdit[k];
+    const row = lkData && lkData.rows.find(x => x.page_folder + '|' + x.code === k);   // hiện giờ mới ngay, không chờ tải lại
+    if(row && res.planned_at){ row.planned_full = res.planned_at; row.planned_at = res.planned_at.slice(11,16); row.custom_time = true; renderLinks(); }
+    toast(res.message); await loadLinks(); if(typeof loadJobs === 'function') loadJobs();
   }));
+  document.querySelectorAll('[data-lkat]').forEach(b => b.onclick = e => { e.stopPropagation(); atOpen(b); });
   document.querySelectorAll('tr[data-lk]').forEach(tr => tr.onclick = e => {
     if(e.target.closest('button,input')) return; const k = tr.dataset.lk; lkOpen.has(k) ? lkOpen.delete(k) : lkOpen.add(k); renderLinks(); });
   document.querySelectorAll('[data-lkfill]').forEach(b => b.onclick = () => lkFill(b.dataset.lkfill));
@@ -1250,6 +1293,16 @@ async function loadLinks(){
   renderLinks();
 }
 $('#lkDate').onchange = () => { loadLinks(); lkDraftSoon(); };
+$('#atCancel').onclick = atClose;
+$('#atOk').onclick = () => {
+  const d = $('#atDate').value;
+  if(!d){ toast('Chọn ngày.'); return; }
+  const v = `${d}T${$('#atH').value}:${$('#atM').value}`;
+  if(atKey){ lkAtEdit[atKey] = v; const b = document.querySelector(`[data-lkat="${CSS.escape(atKey)}"]`);
+    if(b){ b.dataset.v = v; b.textContent = atShow(v); b.classList.add('edited'); } }
+  atClose(); toast('Đã chọn ' + atShow(v) + ' - bấm Lưu giờ để lưu.');
+};
+document.addEventListener('mousedown', e => { if(atKey && !e.target.closest('#atPop,[data-lkat]')) atClose(); });
 $('#lkText').onkeydown = e => { if(e.key === 'Enter' && e.ctrlKey) $('#lkSave').click(); };
 // ---- Đăng ngay 1 bài (không chờ giờ hẹn) + theo dõi Đang đăng -> Đã đăng
 let lkPollLeft = 0, lkPollTimer = null;

@@ -1,0 +1,167 @@
+"""Tự đẩy flow + keyword Botcake sau khi Reel có post_id (10/12/2026). HTTP giả lập, không gọi mạng.
+Chạy: .venv\\Scripts\\python.exe -m tests.test_botcake_push"""
+import io
+import json
+import shutil
+import tempfile
+import urllib.error
+from pathlib import Path
+
+from app import botcake as bcm
+from app import botcake_api as api
+from app import botcake_push as bp
+from app import config as cfg
+from app import db
+
+TMP = Path(tempfile.mkdtemp(prefix="rap_bcp_"))
+db.DB_PATH = TMP / "app.db"
+db._initialized = False
+api.TOKENS_FILE = TMP / "botcake_tokens.json"
+PID = "1261999110338418"
+KEY = "bc_test_key_123456"
+FOLDER = "16. Test Page"
+PAGE = {"drive_folder": FOLDER, "page_name": "Test Page", "page_id": PID, "botcake_enabled": True,
+        "botcake_auto": True}
+PAGES = [PAGE]
+cfg.load_pages = lambda: PAGES
+BASE = f"{api.BASE}/{PID}"
+CALLS, REPLY = [], {}
+MAIN = "https://s.shopee.vn/MAIN1"
+
+
+class Resp(io.BytesIO):
+    def __init__(self, status, body):
+        super().__init__(json.dumps(body).encode())
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def fake_urlopen(req, timeout=0):
+    CALLS.append((req.get_method(), req.full_url, dict(req.header_items()), req.data))
+    status, body = REPLY[req.full_url]
+    if status not in (200, 201):
+        raise urllib.error.HTTPError(req.full_url, status, "x", {}, io.BytesIO(json.dumps(body).encode()))
+    return Resp(status, body)
+
+
+api.urllib.request.urlopen = fake_urlopen
+
+
+def ok_replies():
+    REPLY.clear()
+    REPLY[f"{BASE}/flows"] = (201, {"success": True, "data": {"flow_id": 501}})
+    REPLY[f"{BASE}/keywords"] = (201, {"success": True, "data": {"id": 9001, "active": False}})
+    REPLY[f"{BASE}/keywords/9001/status"] = (200, {"success": True, "data": {"id": 9001, "active": True}})
+
+
+def set_link(code, sets, product="Váy Dài Nữ 𝐍𝐀𝐓𝐓𝐈 𝐃𝐄𝐒𝐈𝐆𝐍𝐒"):
+    db.set_link(FOLDER, code, MAIN, product, product, "", json.dumps(sets, ensure_ascii=False))
+
+
+SETS = [{"set_no": 1, "links": [{"name": "👉Váy đỏ", "url": MAIN}, {"name": "👉Áo đen", "url": "https://s.shopee.vn/B2"}]}]
+
+
+def setup():
+    db.init_db() if hasattr(db, "init_db") else None
+    api._save_keys({PID: KEY})
+
+
+def test_1_build_content_from_set_links_only():
+    set_link("9.12.2", SETS)
+    c = bp.build(PAGE, "9.12.2", db.get_link(FOLDER, "9.12.2"))
+    assert c["name"] == "Váy Dài Nữ NATTI DESIGNS 9.12.2", c["name"]
+    assert c["text"].splitlines() == ["Dạ link Váy Dài Nữ NATTI DESIGNS đây chị nhé:",
+                                      f"- Váy đỏ: {MAIN}", "- Áo đen: https://s.shopee.vn/B2"], c["text"]
+    assert c["button_url"] == MAIN and c["phrases"] == ["váy dài nữ natti designs", "váy đỏ"]
+    # quá 640 ký tự: mỗi link vẫn 1 dòng, không cắt giữa link, nhắc xem bình luận
+    many = [{"set_no": n, "links": [{"name": f"Sản phẩm số {n}-{i} rất dài dài dài", "url": f"https://s.shopee.vn/L{n}x{i}xxxxxxxx"}
+                                    for i in range(8)]} for n in (1, 2, 3)]
+    set_link("9.12.3", many)
+    c = bp.build(PAGE, "9.12.3", db.get_link(FOLDER, "9.12.3"))
+    assert len(c["text"]) <= 640 and c["text"].endswith(bp.MORE_NOTE)
+    urls = {lk["url"] for st in many for lk in st["links"]}
+    for ln in c["text"].splitlines()[1:-1]:
+        assert ln.startswith("Set ") or ln in urls, ln
+
+
+def test_2_three_steps_then_filled():
+    ok_replies(); CALLS.clear()
+    r = bp.push(FOLDER, "9.12.2")
+    assert r["ok"] and r["status"] == bcm.FILLED and r["flow_id"] == "501" and r["keyword_id"] == "9001", r
+    assert [c[1][len(BASE):] for c in CALLS] == ["/flows", "/keywords", "/keywords/9001/status"]
+    assert all(c[2].get("Access-token") == KEY for c in CALLS)
+    kw = json.loads(CALLS[1][3])
+    assert kw["flow_id"] == 501 and kw["match_type"] == "contains" and kw["audience"] == "customer"
+    assert json.loads(CALLS[2][3]) == {"active": True}
+    row = db.get_pack(FOLDER, "9.12.2")
+    assert row["status"] == bcm.FILLED and row["flow_id"] == "501" and row["keyword_id"] == "9001"
+    CALLS.clear()
+    assert bp.push(FOLDER, "9.12.2")["ok"] and not CALLS       # đã điền -> không tạo trùng
+
+
+def test_3_error_keeps_pending_and_resumes_without_duplicate_flow():
+    ok_replies(); CALLS.clear()
+    set_link("9.12.4", SETS)
+    REPLY[f"{BASE}/keywords"] = (422, {"success": False, "error_code": "keyword_limit_reached",
+                                       "message": "Đã đủ 300 keyword", "llm_hint": "", "retryable": False})
+    r = bp.push(FOLDER, "9.12.4")
+    assert not r["ok"] and r["error_code"] == "keyword_limit_reached" and r["status"] == bcm.PENDING
+    row = db.get_pack(FOLDER, "9.12.4")
+    assert row["status"] == bcm.PENDING and row["flow_id"] == "501" and not row["keyword_id"]
+    assert "tạo keyword" in row["push_error"] and "keyword_limit_reached" in row["push_error"]
+    ok_replies(); CALLS.clear()
+    r = bp.push(FOLDER, "9.12.4")                                # chạy lại: không tạo flow lần 2
+    assert r["ok"] and [c[1][len(BASE):] for c in CALLS] == ["/keywords", "/keywords/9001/status"]
+    # bật keyword lỗi -> vẫn Chờ điền, giữ keyword_id để lần sau chỉ bật
+    set_link("9.12.5", SETS); ok_replies()
+    REPLY[f"{BASE}/keywords/9001/status"] = (403, {"success": False, "error_code": "keyword_read_only",
+                                                   "message": "ro", "llm_hint": "", "retryable": False})
+    r = bp.push(FOLDER, "9.12.5")
+    assert not r["ok"] and r["step"] == "bật keyword" and db.get_pack(FOLDER, "9.12.5")["status"] == bcm.PENDING
+    # 201 khi tạo flow mới là thành công: 200 -> lỗi, không đánh dấu
+    set_link("9.12.6", SETS); ok_replies()
+    REPLY[f"{BASE}/flows"] = (200, {"success": True, "data": {"flow_id": 1}})
+    r = bp.push(FOLDER, "9.12.6")
+    assert not r["ok"] and r["step"] == "tạo flow" and db.get_pack(FOLDER, "9.12.6")["status"] == bcm.PENDING
+
+
+def test_4_auto_only_after_real_post_and_page_switch():
+    set_link("9.12.7", SETS); ok_replies(); CALLS.clear()
+    job = {"id": "j1", "page_folder": FOLDER, "code": "9.12.7", "post_id": f"{PID}_1", "dry_run": 0}
+    bp.auto_after_post(job, {"dry_run": True}); assert not CALLS                    # DRY_RUN
+    bp.auto_after_post({**job, "post_id": "video:1"}, {"dry_run": False}); assert not CALLS
+    PAGE["botcake_auto"] = False
+    bp.auto_after_post(job, {"dry_run": False}); assert not CALLS                   # Page chưa bật tự đẩy
+    PAGE["botcake_auto"] = True
+    bp.auto_after_post(job, {"dry_run": False})
+    assert len(CALLS) == 3 and db.get_pack(FOLDER, "9.12.7")["status"] == bcm.FILLED
+    REPLY.clear()                                                                  # mạng hỏng -> không ném lỗi
+    set_link("9.12.8", SETS)
+    bp.auto_after_post({**job, "code": "9.12.8"}, {"dry_run": False})
+    assert db.get_pack(FOLDER, "9.12.8")["status"] == bcm.PENDING
+
+
+def test_5_publisher_and_ui_wired():
+    src = Path("app/publisher.py").read_text(encoding="utf-8")
+    assert "botcake_push.auto_after_post(job, s)" in src
+    html = Path("app/static/index.html").read_text(encoding="utf-8")
+    assert 'id="pmBcAuto"' in html and "data-hbc" in html and "/api/botcake/push" in html
+    assert KEY not in json.dumps(bp.status_for(FOLDER, "9.12.2"))
+
+
+if __name__ == "__main__":
+    n = 0
+    setup()
+    try:
+        for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
+            fn()
+            n += 1
+            print("PASS", name)
+    finally:
+        shutil.rmtree(TMP, ignore_errors=True)
+    print(f"{n} test PASS")

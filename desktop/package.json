@@ -1,14 +1,14 @@
 {
   "name": "reels-auto-poster",
   "productName": "Reels Auto Poster",
-  "version": "0.8.2",
+  "version": "0.8.4",
   "description": "Reels Auto Poster - cửa sổ desktop",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "stage": "node stage_program.js",
-    "dist": "node stage_program.js && electron-builder --win nsis --x64"
+    "stage": "node stage_program.js && node stage_runtime.js",
+    "dist": "node stage_program.js && node stage_runtime.js && electron-builder --win nsis portable --x64"
   },
   "build": {
     "appId": "local.reelsautoposter",
@@ -29,6 +29,12 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "icon.ico"
@@ -37,6 +43,14 @@
       {
         "from": "build/program",
         "to": "program"
+      },
+      {
+        "from": "build/python",
+        "to": "python"
+      },
+      {
+        "from": "build/bin",
+        "to": "bin"
       }
     ],
     "nsis": {
@@ -52,6 +66,9 @@
       "installerIcon": "icon.ico",
       "uninstallerIcon": "icon.ico",
       "include": "installer.nsh"
+    },
+    "portable": {
+      "artifactName": "ReelsAutoPoster.exe"
     }
   },
   "devDependencies": {

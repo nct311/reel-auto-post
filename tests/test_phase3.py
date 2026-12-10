@@ -132,7 +132,6 @@ def test_export_then_stale_when_link_changes():
     assert r["botcake"]["status"] == bc.PENDING and r["caption"]["ok"] and r["comment"].startswith("Link mua giảm 20%")
     res = content.export_pack(PAGE["drive_folder"], "2.12.1")
     assert res["ok"] and res["status"] == bc.EXPORTED and (bc.EXPORT_DIR / res["file"]).exists()
-    assert not content.push_pack(PAGE["drive_folder"], "2.12.1")["ok"]
     assert content.mark_manual(PAGE["drive_folder"], "2.12.1")["status"] == bc.MANUAL
     # đổi link sau khi tạo gói -> STALE, không điền link cũ
     r2 = _row(linkdoc.from_link("https://s.shopee.vn/NEW999", "Áo len Cardigan cổ chữ V"))

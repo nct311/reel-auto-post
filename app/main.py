@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import config as cfg
-from . import (auth, botcake, botcake_api, content, db, health, library, logsend, match_service, publisher, support_server,
+from . import (auth, botcake, botcake_api, botcake_push, content, db, health, library, logsend, match_service, publisher, support_server,
                links, recovery, report, scheduler, updater)
 from .logs import log
 from .scanner import scanner
@@ -123,7 +123,7 @@ def update_page(body: dict[str, Any] = Body(...)):
         if pid and not pid.isdigit():
             raise HTTPException(400, "page_id chỉ gồm chữ số.")
         page["page_id"] = pid
-    for key in ("enabled", "botcake_enabled"):
+    for key in ("enabled", "botcake_enabled", "botcake_auto"):
         if key in body:
             page[key] = bool(body[key])
     if "slots" in body:
@@ -352,8 +352,15 @@ def botcake_manual(body: dict[str, Any] = Body(...)):
 
 
 @app.post("/api/botcake/push")
-def botcake_push(body: dict[str, Any] = Body(...)):
-    raise HTTPException(400, content.push_pack(*_pc(body))["message"])
+def botcake_push_one(body: dict[str, Any] = Body(...)):
+    """Đẩy tay 1 bài ĐÃ ĐĂNG THẬT lên Botcake (tạo flow + keyword + bật). Lỗi -> 400 kèm mã lỗi."""
+    folder, code = _pc(body)
+    if not db.posted_job_for(folder, code):
+        raise HTTPException(400, "Chỉ đẩy Botcake cho bài đã đăng thật (có post_id).")
+    r = botcake_push.push(folder, code)
+    if not r["ok"]:
+        raise HTTPException(400, r["message"])
+    return r
 
 
 @app.get("/api/botcake/file")

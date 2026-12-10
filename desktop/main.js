@@ -14,14 +14,18 @@ const os = require('os');
 const http = require('http');
 const net = require('net');
 
-const PORTABLE = !!process.env.PORTABLE_EXECUTABLE_DIR;
-const INSTALLED = app.isPackaged && !PORTABLE;          // chạy từ bản cài đặt Setup
-// Thư mục dữ liệu + bản chạy của code Python.
-const ROOT = process.env.RAP_DESKTOP_ROOT || (PORTABLE ? process.env.PORTABLE_EXECUTABLE_DIR
-  : app.isPackaged ? path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'ReelsAutoPoster')
+const PORTABLE = !!process.env.PORTABLE_EXECUTABLE_DIR;  // ReelsAutoPoster.exe chạy thẳng, không cài
+const PACKAGED = app.isPackaged;                         // bản Setup hoặc bản chạy thẳng
+const INSTALLED = PACKAGED && !PORTABLE;                 // chạy từ bản cài đặt Setup
+// Thư mục dữ liệu + bản chạy của code Python (bản Setup và bản chạy thẳng dùng chung 1 chỗ).
+const ROOT = process.env.RAP_DESKTOP_ROOT || (PACKAGED
+  ? path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'ReelsAutoPoster')
   : path.resolve(__dirname, '..'));
-// Code Python đóng kèm bản cài đặt (resources/program) - được chép sang ROOT khi cài bản mới.
-const PROGRAM = INSTALLED ? path.join(process.resourcesPath, 'program') : null;
+// Code Python đóng kèm (resources/program) - được chép sang ROOT khi là bản build mới.
+const PROGRAM = PACKAGED ? path.join(process.resourcesPath, 'program') : null;
+// Python 3.11 + thư viện và rclone.exe đóng kèm -> máy khác không cần cài thêm gì.
+const BUNDLED_PY = PACKAGED ? path.join(process.resourcesPath, 'python', 'python.exe') : null;
+const BUNDLED_BIN = PACKAGED ? path.join(process.resourcesPath, 'bin') : null;
 const PROGRAM_ITEMS = ['app', 'tools', 'launcher', 'requirements.txt', 'start_app.bat', 'HUONG_DAN_CAI_DAT.md', 'boot.py'];
 const USER_DATA_ITEMS = ['config', 'data', 'backup', 'exports'];   // dữ liệu chủ shop - không bao giờ bị ghi đè
 const HIDDEN = process.argv.includes('--hidden');          // tự chạy cùng Windows: chỉ hiện icon khay
@@ -97,6 +101,10 @@ function splash(msg) {
 function venvPython() {
   return path.join(ROOT, '.venv', 'Scripts', 'python.exe');
 }
+const hasBundledPy = () => !!BUNDLED_PY && fs.existsSync(BUNDLED_PY);
+function pythonExe() {
+  return hasBundledPy() ? BUNDLED_PY : venvPython();
+}
 
 function runHidden(cmd, args) {
   const r = spawnSync(cmd, args, { cwd: ROOT, windowsHide: true, encoding: 'utf8', timeout: 15 * 60 * 1000 });
@@ -106,6 +114,10 @@ function runHidden(cmd, args) {
 
 async function ensurePython(reqChanged) {
   fs.mkdirSync(ROOT, { recursive: true });
+  if (hasBundledPy()) {
+    if (reqChanged) logLine('REQ_CHANGED dùng Python đóng kèm - thư viện đi theo bản build');
+    return true;
+  }
   if (fs.existsSync(venvPython())) {
     if (reqChanged) {
       splash('Bản mới cần thêm thư viện - đang cài...');
@@ -198,7 +210,7 @@ function readPortOf(dir) {
 
 // Lần đầu mở bản cài đặt: chuyển dữ liệu (Page, token, cấu hình, SQLite, sao lưu) từ thư mục chạy cũ sang.
 async function migrateIfFresh() {
-  if (!INSTALLED) return true;
+  if (!PACKAGED) return true;
   if (exists(path.join(ROOT, 'config', 'pages.yaml')) || exists(path.join(ROOT, 'data', 'app.db'))) return true;
   const auto = process.env.RAP_MIGRATE_FROM && exists(process.env.RAP_MIGRATE_FROM);
   let src = legacyCandidates()[0] || null;
@@ -254,7 +266,16 @@ function startServer() {
   const out = fs.openSync(path.join(LOG_DIR, 'desktop_server.log'), 'a');
   // RAP_NO_BROWSER: không bao giờ mở tab trình duyệt - giao diện hiện trong cửa sổ này.
   const env = { ...process.env, RAP_NO_BROWSER: '1', RAP_DESKTOP: '1', PYTHONIOENCODING: 'utf-8' };
-  server = spawn(venvPython(), ['boot.py'], { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', out, out] });
+  if (hasBundledPy()) { env.PYTHONNOUSERSITE = '1'; delete env.PYTHONHOME; delete env.PYTHONPATH; }
+  if (BUNDLED_BIN && fs.existsSync(path.join(BUNDLED_BIN, 'rclone.exe'))) {
+    // gộp mọi biến Path/PATH thành 1 khóa (trùng khóa khác hoa/thường thì Windows có thể lấy nhầm bản cũ)
+    const keys = Object.keys(env).filter((x) => x.toUpperCase() === 'PATH');
+    const old = keys.map((x) => env[x]).filter(Boolean).join(path.delimiter);
+    for (const x of keys) delete env[x];
+    env.Path = BUNDLED_BIN + path.delimiter + old;   // rclone đóng kèm trước, rclone đã cài vẫn dùng được
+    logLine(`RCLONE_BUNDLED ${BUNDLED_BIN} path_keys=${keys.join(',') || '-'}`);
+  }
+  server = spawn(pythonExe(), ['boot.py'], { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', out, out] });
   logLine(`SERVER_START pid=${server.pid} root=${ROOT}`);
   server.on('exit', (code) => {
     logLine(`SERVER_EXIT code=${code}`);

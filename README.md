@@ -9,10 +9,12 @@ Tool chạy trên máy Windows: tự đăng Facebook Reels lên nhiều Page t�
 
 Hướng dẫn chi tiết cho người dùng: [HUONG_DAN_CAI_DAT.md](HUONG_DAN_CAI_DAT.md).
 
+**Chỉ muốn dùng app:** tải `Setup ReelsAutoPoster.exe` (cài đặt) hoặc `ReelsAutoPoster.exe` (chạy thẳng, không cài) ở trang [Releases](https://github.com/nct311/reel-auto-post/releases/latest). Hai file đã đóng kèm Python 3.11, thư viện và rclone, không cần cài thêm. Vẫn phải tự cấu hình remote Drive cho rclone (mục 2-4 trong `HUONG_DAN_CAI_DAT.md`) và nhập token Page trong app.
+
 ## 1. Cần có
 
 - Windows 10/11
-- Python 3.11+ (tick "Add Python to PATH" khi cài)
+- Python 3.11+ (tick "Add Python to PATH" khi cài). Chỉ cần khi chạy từ mã nguồn / build; bản tải ở Releases có sẵn Python.
 - [rclone](https://rclone.org/downloads/), có remote Google Drive (mặc định tên `muse-drive`). Cách tạo xem mục 2-4 trong `HUONG_DAN_CAI_DAT.md`.
 - Node.js 20+ (chỉ cần khi build bản desktop / bộ cài)
 
@@ -55,7 +57,7 @@ npm install
 npm run dist
 ```
 
-Kết quả: `desktop/dist/Setup ReelsAutoPoster.exe`. Hoặc chạy `tools\build_exe.bat`. Bản cài đặt đặt chương trình ở `%LOCALAPPDATA%\Programs\reels-auto-poster`, dữ liệu ở `%LOCALAPPDATA%\ReelsAutoPoster`.
+Kết quả: `desktop/dist/Setup ReelsAutoPoster.exe` (bộ cài) và `desktop/dist/ReelsAutoPoster.exe` (chạy thẳng). `npm run dist` chạy `stage_runtime.js`: chép Python 3.11 gốc của `.venv` (không lấy site-packages của máy build), cài thư viện bằng `pip --target`, chép `rclone.exe` từ PATH, nên máy build cần có rclone. Hoặc chạy `tools\build_exe.bat`. Bản cài đặt đặt chương trình ở `%LOCALAPPDATA%\Programs\reels-auto-poster`, dữ liệu ở `%LOCALAPPDATA%\ReelsAutoPoster`.
 
 ## 5. Phát hành bản cập nhật
 
@@ -94,3 +96,13 @@ tests/          kiểm thử
 launcher/       icon
 BAO_CAO_PHASE_*.md   báo cáo từng giai đoạn
 ```
+
+## Botcake tự động (v0.8.3)
+
+Theo tài liệu OpenAPI công khai https://developers.botcake.io/botcake.yaml. Sau khi Reel đăng thật có post_id, với Page bật **Tự đẩy lên Botcake sau khi đăng** (Cài đặt Page), tool gọi bằng header `access-token` = key Botcake của đúng Page:
+
+1. `POST /pages/{page_id}/flows`: tạo flow 1 thẻ text (câu trả lời + link Set, mỗi link 1 dòng, tối đa 640 ký tự) và nút "Mua ngay" trỏ link chính; không gửi `send_method`; chỉ 201 là thành công.
+2. `POST /pages/{page_id}/keywords`: tạo keyword `contains`, cụm từ = tên sản phẩm + tên link đầu tiên của Set, trỏ flow vừa tạo; chỉ 201 là thành công.
+3. `POST /pages/{page_id}/keywords/{keyword_id}/status` `{"active": true}`: bật keyword.
+
+Lỗi bước nào: log `BOTCAKE_PUSH_FAIL` ghi Page, bước, `error_code`; bài giữ "Chờ điền Botcake". Chạy lại (nút **Đẩy Botcake** trong Lịch sử) bỏ qua bước đã xong, không tạo trùng flow. Không dùng `/keywords/create`, `/keywords/update` (deprecated).

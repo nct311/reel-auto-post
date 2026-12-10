@@ -1,10 +1,14 @@
-"""Botcake Public API v1 - CHỈ 3 endpoint chủ shop đã kiểm chứng (09/12/2026), không đoán endpoint khác:
+"""Botcake Public API v1 - chỉ dùng lệnh có trong tài liệu OpenAPI công khai
+https://developers.botcake.io/botcake.yaml (đọc 10/12/2026), không đoán endpoint khác:
 
-  GET  https://botcake.io/api/public_api/v1/pages/{page_id}/keywords          (kiểm key / xem keyword sẵn có)
-  POST https://botcake.io/api/public_api/v1/pages/{page_id}/keywords/create   (tạo keyword)
-  POST https://botcake.io/api/public_api/v1/pages/{page_id}/keywords/update   body {"keyword_id": id, "update": {...}}
+  GET  /pages/{page_id}/keywords                        list_keywords  (kiểm key: 200 + success true)
+  POST /pages/{page_id}/flows                           create_flow    -> 201 {flow_id, ...}
+  POST /pages/{page_id}/keywords                        create_keyword -> 201 keyword (tạo ở trạng thái TẮT)
+  POST /pages/{page_id}/keywords/{keyword_id}/status    set_keyword_status {"active": true}
 
-Auth: header "access-token" = key Public API của ĐÚNG Page đó (tạo trong Botcake ở Cấu hình > Tích hợp > Public API).
+Không dùng /keywords/create và /keywords/update (tài liệu ghi deprecated).
+Base: https://botcake.io/api/public_api/v1. Auth: header "access-token" = key Public API của ĐÚNG Page đó.
+Lỗi trả dạng {success:false, message, error_code, ...} -> mã lỗi ghi log là error_code đó.
 Key theo từng Page lưu ở config/botcake_tokens.json (theo page_id), không bao giờ log / trả về giao diện.
 Không mô phỏng trình duyệt, không lưu mật khẩu Botcake.
 """
@@ -72,7 +76,7 @@ def page_key_info(page_id: str) -> dict[str, Any]:
 
 # ---------------- HTTP ----------------
 def _request(method: str, page_id: str, path: str, token: str, body: dict | None = None,
-             timeout: int = 30) -> dict[str, Any]:
+             timeout: int = 30, expect: tuple[int, ...] = (200,)) -> dict[str, Any]:
     if not PAGE_ID_RE.match(str(page_id or "")):
         raise BotcakeError("BOTCAKE_BAD_PAGE_ID", f"page_id '{page_id}' không hợp lệ.")
     if not token:
@@ -92,9 +96,10 @@ def _request(method: str, page_id: str, path: str, token: str, body: dict | None
         j = json.loads(raw) if raw.strip() else {}
     except ValueError:
         raise BotcakeError("BOTCAKE_BAD_RESPONSE", f"Botcake trả HTTP {status}, không phải JSON.", status) from None
-    if status != 200 or (isinstance(j, dict) and j.get("success") is False):
+    if status not in expect or (isinstance(j, dict) and j.get("success") is False):
         msg = (j.get("message") or j.get("error") or "") if isinstance(j, dict) else ""
-        code = "BOTCAKE_AUTH" if status in (401, 403) else f"BOTCAKE_HTTP_{status}"
+        api_code = str(j.get("error_code") or "") if isinstance(j, dict) else ""
+        code = api_code or ("BOTCAKE_AUTH" if status in (401, 403) else f"BOTCAKE_HTTP_{status}")
         raise BotcakeError(code, f"Botcake từ chối (HTTP {status}){': ' + str(msg)[:200] if msg else ''}.", status, j)
     return j if isinstance(j, dict) else {"data": j}
 
@@ -103,12 +108,43 @@ def list_keywords(page_id: str, token: str) -> dict[str, Any]:
     return _request("GET", page_id, "keywords", token)
 
 
-def create_keyword(page_id: str, token: str, body: dict) -> dict[str, Any]:
-    return _request("POST", page_id, "keywords/create", token, body)
+def _data(j: dict[str, Any]) -> dict[str, Any]:
+    d = j.get("data")
+    return d if isinstance(d, dict) else {}
 
 
-def update_keyword(page_id: str, token: str, keyword_id: Any, update: dict) -> dict[str, Any]:
-    return _request("POST", page_id, "keywords/update", token, {"keyword_id": keyword_id, "update": update})
+def create_flow(page_id: str, token: str, name: str, text: str, button_title: str, button_url: str) -> str:
+    """create_flow: 1 block, 1 thẻ text + nút url. Không gửi send_method. Chỉ 201 mới là thành công."""
+    body = {"name": name, "blocks": [{"cards": [{"type": "text", "text": text, "buttons": [
+        {"type": "url", "title": button_title, "url": button_url}]}]}]}
+    j = _request("POST", page_id, "flows", token, body, expect=(201,))
+    fid = _data(j).get("flow_id")
+    if fid in (None, ""):
+        raise BotcakeError("BOTCAKE_NO_FLOW_ID", "Botcake trả 201 nhưng không có flow_id.", 201, j)
+    return str(fid)
+
+
+def create_keyword(page_id: str, token: str, phrases: list[str], flow_id: str) -> str:
+    """create_keyword (lệnh mới POST /keywords): keyword tạo ra đang TẮT. Chỉ 201 mới là thành công."""
+    body = {"match_type": "contains", "phrases": phrases, "flow_id": int(flow_id), "audience": "customer",
+            "repeat": "always"}
+    j = _request("POST", page_id, "keywords", token, body, expect=(201,))
+    d = _data(j)
+    if isinstance(d.get("keyword"), dict):
+        d = d["keyword"]
+    kid = d.get("id", d.get("keyword_id"))
+    if kid in (None, ""):
+        raise BotcakeError("BOTCAKE_NO_KEYWORD_ID", "Botcake trả 201 nhưng không có id keyword.", 201, j)
+    return str(kid)
+
+
+def set_keyword_active(page_id: str, token: str, keyword_id: str, active: bool = True) -> dict[str, Any]:
+    """set_keyword_status: bật keyword (chưa bật thì keyword không trả lời khách)."""
+    j = _request("POST", page_id, f"keywords/{keyword_id}/status", token, {"active": bool(active)})
+    d = _data(j)
+    if "active" in d and bool(d["active"]) != bool(active):
+        raise BotcakeError("BOTCAKE_NOT_ACTIVE", "Botcake trả thành công nhưng keyword vẫn chưa bật.", 200, j)
+    return d
 
 
 # ---------------- kiểm key ----------------
