@@ -29,7 +29,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "timezone": "Asia/Ho_Chi_Minh",
     "dry_run": True,
     "first_run_completed": False,
-    "first_run_cutoff": "2026-12-07",  # lần chạy đầu: folder có ngày <= ngày này tự đánh dấu Đã đăng
+    "first_run_cutoff": "2026-12-10",  # lần chạy đầu: folder có ngày <= ngày này tự đánh dấu Đã đăng
     "drive_remote": "muse-drive",
     "drive_path": "FreeTraffic",
     "scan_interval_min": 3,

@@ -732,7 +732,7 @@ function renderClipTree(){
         ${f.shown.map(x => `<div class="row small" style="gap:8px;margin:3px 0 0 22px">
           <input type="checkbox" class="tk" data-ids="${esc(x.posted?'':x.id)}" ${x.posted?'disabled':selClips.has(x.id)?'checked':''}>
           <span style="min-width:220px">${esc(x.name)}</span><span class="muted">${MB(x.size)}</span>
-          ${x.posted ? `<span class="badge b-grey">Đã đăng</span> <span class="muted">${x.post_id ? 'post_id '+esc(x.post_id)+' · '+esc(x.posted_at||'') : (x.src==='AUTO_CUTOFF_7_12' ? 'Tự đánh dấu theo ngày cắt 7/12' : 'Đã đăng tay - chưa có post_id')+' · đánh dấu '+esc(x.marked_at||'')}</span>
+          ${x.posted ? `<span class="badge b-grey">Đã đăng</span> <span class="muted">${x.post_id ? 'post_id '+esc(x.post_id)+' · '+esc(x.posted_at||'') : (x.src==='AUTO_CUTOFF_7_12' ? 'Tự đánh dấu theo ngày cắt' : 'Đã đăng tay - chưa có post_id')+' · đánh dấu '+esc(x.marked_at||'')}</span>
               ${x.src!=='POSTED' ? `<button class="btn-secondary" style="min-height:26px;padding:0 8px" data-unmark="${esc(x.id)}" data-name="${esc(x.name)}">Bỏ đánh dấu</button>` : ''}`
             : `<span class="badge b-green">Chưa đăng</span>`}
           ${x.code_error && x.code_error!=='NO_CODE' ? `<span class="badge b-yellow">${esc(x.code_error)}</span>` : ''}

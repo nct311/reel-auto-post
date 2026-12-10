@@ -25,7 +25,7 @@ _initialized = False
 SRC_POSTED = "POSTED"
 SRC_MANUAL = "MANUAL"
 SRC_FIRST_RUN = "MANUAL_FIRST_RUN"
-SRC_AUTO_CUTOFF = "AUTO_CUTOFF_7_12"  # lần chạy đầu: tool tự đánh dấu folder có ngày <= ngày cắt 7/12
+SRC_AUTO_CUTOFF = "AUTO_CUTOFF_7_12"  # lần chạy đầu: tool tự đánh dấu folder có ngày <= ngày cắt (mặc định 10/12; giữ tên cũ vì đã lưu trong DB)
 MANUAL_SOURCES = (SRC_MANUAL, SRC_FIRST_RUN, SRC_AUTO_CUTOFF)  # các nguồn bỏ đánh dấu được (không phải bài app đăng)
 
 SCHEMA = """

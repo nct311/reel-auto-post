@@ -126,6 +126,28 @@ def test_8_scan_hook_and_startup_hook_present():
     assert "_auto_cutoff()" in src_scan and "library.auto_mark_cutoff()" in src_main
 
 
+def test_9_default_cutoff_is_10_12():
+    """Bản phát hành: máy mới mở lần đầu -> folder <= 10.12 tự Đã đăng, từ 11.12 vẫn Chưa đăng."""
+    assert cfg.DEFAULT_SETTINGS["first_run_cutoff"] == "2026-12-10"
+    cfg.load_settings = _real_settings
+    try:
+        db.set_state("first_run_completed", "false")
+        PG = "9.Page Mới"
+        Path(cfg.PAGES_FILE).write_text(
+            Path(cfg.PAGES_FILE).read_text(encoding="utf-8").replace("pages:", f"pages:\n- drive_folder: {PG}\n  page_name: Page Mới\n  enabled: true", 1),
+            encoding="utf-8")
+        assert PG in {p["drive_folder"] for p in cfg.load_pages()}
+        db.replace_page_clips(PG, [clip("N1", "9.12.3.mp4"), clip("N2", "10.12.1.mp4"), clip("N3", "10.12.2_hook.mp4"),
+                                   clip("N4", "11.12.1.mp4"), clip("N5", "12.12.2.mp4")], True)
+        assert library.cutoff_date() == date(2026, 12, 10)
+        library.auto_mark_cutoff()
+        assert [src(i) for i in ("N1", "N2", "N3")] == ["AUTO_CUTOFF_7_12"] * 3
+        assert src("N4") is None and src("N5") is None
+        assert library.clip_view()["cutoff"]["label"] == "10/12"
+    finally:
+        cfg.load_settings = lambda: {**_real_settings(), "first_run_cutoff": "2026-12-07"}
+
+
 if __name__ == "__main__":
     n = 0
     try:

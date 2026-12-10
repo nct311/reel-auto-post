@@ -57,7 +57,7 @@ CUTOFF_EXCLUDED_KEY = "cutoff_unmarked_ids"  # clip chủ shop đã bỏ đánh 
 
 
 def cutoff_date() -> date:
-    raw = str(cfg.load_settings().get("first_run_cutoff") or "2026-12-07")
+    raw = str(cfg.load_settings().get("first_run_cutoff") or "2026-12-10")
     return date.fromisoformat(raw)
 
 
