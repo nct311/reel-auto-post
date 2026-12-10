@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import botcake_push
+from . import botcake_push, video_check
 from . import config as cfg
 from . import caption as caption_mod
 from . import db
@@ -57,7 +57,7 @@ CANCELLED = "CANCELLED"
 
 STATUS_LABEL = {
     QUEUED: "Sẵn sàng", POSTING: "Đang đăng", RETRY_WAIT: "Chờ thử lại", PIN_PENDING: "Đã đăng",
-    PIN_AUTO_DONE: "Đã đăng - comment link đứng đầu (đã kiểm)", POSTED: "Đã đăng", COMMENT_FAILED: "Đã đăng - comment lỗi", FAILED: "Lỗi", NEEDS_CHECK: "Cần kiểm tra tay",
+    PIN_AUTO_DONE: "Đã đăng", POSTED: "Đã đăng", COMMENT_FAILED: "Đã đăng", FAILED: "Lỗi", NEEDS_CHECK: "Cần kiểm tra tay",
     HELD: "Bị giữ", SKIPPED: "Bỏ qua - đã đăng trước đó", SIMULATED: "Đã mô phỏng (DRY_RUN)", CANCELLED: "Đã hủy",
 }
 DUE_STATES = (QUEUED, RETRY_WAIT)
@@ -333,7 +333,9 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
     if job["step"] in AFTER_FINISH:
         return _reconcile_and_continue(job, s)
     if job["step"] == "HISTORY_SAVED":
-        return _comment_step(job, s, _token_for(job["page_id"]))
+        job = _finalize_posted(job)  # bài cũ dừng ở bước comment: chốt Đã đăng, không đăng comment
+        botcake_push.auto_after_post(job, s)
+        return job
 
     # ---- 1. kiểm tra trước đăng ----
     if page is None or not page.get("enabled", True):
@@ -418,7 +420,15 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         if len(files) != 1 or (job["clip_size"] and files[0].stat().st_size != int(job["clip_size"])):
             raise rclone_client.RcloneError("CLIP_DOWNLOAD_BAD", "Tải clip không đủ dung lượng.")
         clip_file = str(files[0])
-        _set(job, POSTING, step="DOWNLOADED", msg=f"Đã tải tạm clip ({files[0].stat().st_size // 1024} KB)")
+        # File hỏng / không có hình -> báo lỗi ngay, KHÔNG gửi lên Meta (tránh Reel / Tin đen trên Page)
+        try:
+            vinfo = video_check.inspect(clip_file)
+        except video_check.VideoInvalid as e:
+            log.warning("VIDEO_INVALID job=%s page=%s code=%s %s", job["id"], job["page_folder"], job["code"], e.code)
+            _fail(job, meta.PERMANENT, e.code, f"Không đăng: {e.message} Kiểm tra / thay clip trên Drive rồi bấm Đăng lại.", s)
+            return job
+        _set(job, POSTING, step="DOWNLOADED", msg=f"Đã tải tạm clip ({files[0].stat().st_size // 1024} KB, "
+                                                   f"{vinfo['width']}x{vinfo['height']}, {vinfo['duration']} giây)")
 
         # ---- 3. start - upload - finish ----
         _check_stop(job)
@@ -455,7 +465,7 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
 
 
 def _after_finish(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[str, Any]:
-    """Lấy post_id, ghi PostHistory ngay (khóa chống trùng), rồi đăng comment link."""
+    """Lấy post_id, ghi PostHistory ngay (khóa chống trùng), kiểm tra đúng là Reel công khai, rồi đẩy Botcake."""
     version, timeout = s.get("graph_version", "v27.0"), int(s.get("command_timeout_sec", 120))
     post_id = None
     for _ in range(int(s.get("post_id_poll_times", 6))):
@@ -475,74 +485,69 @@ def _after_finish(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[st
     # Giãn cách tối thiểu giữa 2 Reel thật (kể cả bài tạo tay); giờ kế hoạch của Scheduler đã có jitter 10-25 phút.
     db.set_state("next_real_post_at", _fmt(_now() + timedelta(minutes=int(s.get("jitter_min", 10)))))
     log.info("REEL_POSTED job=%s page=%s code=%s post=%s", job["id"], job["page_folder"], job["code"], ref)
-    job = _comment_step(job, s, token)
-    botcake_push.auto_after_post(job, s)  # có post_id -> tự tạo flow + keyword Botcake (Page bật tự đẩy)
+    job = _finalize_posted(job)
+    _verify_reel(job, s, token, info if post_id else None)
+    botcake_push.auto_after_post(job, s)  # có post_id -> tự tạo flow + keyword Botcake ngay (mặc định bật)
     return job
 
 
-def _comment_step(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[str, Any]:
-    if not job.get("comment"):
-        return _set(job, POSTED, step="DONE", comment_status="SKIPPED", msg="Không có comment link")
-    if not token:
-        return _set(job, COMMENT_FAILED, comment_status="FAILED", error_code="TOKEN_MISSING",
-                    error_message="Thiếu token - không đăng được comment link.")
-    # Luôn đăng comment lên ID đầy đủ {page_id}_{post_id}; bài cũ lưu post_id trần / video:... được ghép lại tại đây.
-    target = meta.full_post_id(job["page_id"], job["post_id"], job.get("video_id"))
-    # Đăng comment 5-10 giây sau khi Reel có post_id, bằng chính token Page đó.
-    lo, hi = float(s.get("comment_delay_min_sec", 5)), float(s.get("comment_delay_max_sec", 10))
-    _sleep(random.uniform(lo, max(lo, hi)))
+def _verify_reel(job: dict[str, Any], s: dict[str, Any], token: str, info: dict[str, Any] | None) -> None:
+    """Đăng xong: xác nhận đúng là Reel (permalink /reel/ + có trong GET /{page-id}/video_reels) và báo nếu
+    Facebook tự chia sẻ sang Tin. Chỉ ĐỌC Graph API, không sửa/xóa gì. Lỗi kiểm tra không làm hỏng bài đã đăng."""
+    version, timeout = s.get("graph_version", "v27.0"), int(s.get("command_timeout_sec", 120))
+    vid, pid = str(job.get("video_id") or ""), str(job.get("page_id") or "")
+    if not vid or not pid:
+        return
     try:
-        cid = meta.post_comment(target, token, s.get("graph_version", "v27.0"), caption_mod.link_first(job["comment"]),
-                                int(s.get("command_timeout_sec", 120)))
+        if not info or not info.get("permalink_url"):
+            info = meta.video_status(vid, token, version, timeout)
+        if not info or "privacy" not in info:
+            info = meta.video_status(vid, token, version, timeout)
+        permalink = str((info or {}).get("permalink_url") or "")
+        in_reels = vid in meta.page_reel_ids(pid, token, version, timeout)
+        privacy = str(((info or {}).get("privacy") or {}).get("value") or "")
+        published = (info or {}).get("published") is True
+        vstatus = str(((info or {}).get("status") or {}).get("video_status") or "")
+        public = privacy == "EVERYONE" and published
+        is_reel = "/reel/" in permalink and in_reels and public and vstatus != "error"
+        story_note = ""
+        try:
+            now = time.time()
+            recent = [x for x in meta.page_stories(pid, token, version, timeout)
+                      if str(x.get("creation_time") or "").isdigit() and now - int(x["creation_time"]) < 600]
+            if recent:
+                story_note = (f" · Facebook tự chia sẻ sang Tin ({len(recent)} Tin trong 10 phút qua) - app không đăng Tin;"
+                              " tắt 'chia sẻ thước phim lên tin' trong cài đặt Reels của Page nếu không muốn")
+        except meta.GraphError:
+            pass
+        url = f"https://www.facebook.com{permalink}" if permalink.startswith("/") else permalink
+        if is_reel:
+            note = f"REEL_OK {url} · có trong tab Reels của Page · công khai (EVERYONE), đã xuất bản{story_note}"
+            log.info("REEL_VERIFIED job=%s page=%s code=%s permalink=%s in_page_reels=True story=%s",
+                     job["id"], job["page_folder"], job["code"], permalink, bool(story_note))
+        else:
+            note = (f"REEL_NOT_VERIFIED permalink={permalink or '-'} · có trong tab Reels: {'có' if in_reels else 'KHÔNG'}"
+                    f" · quyền xem: {privacy or '?'} · đã xuất bản: {'có' if published else 'KHÔNG'}"
+                    f" · trạng thái video: {vstatus or '?'}{story_note}")
+            log.warning("REEL_NOT_VERIFIED job=%s page=%s code=%s permalink=%s in_page_reels=%s privacy=%s published=%s "
+                        "video_status=%s", job["id"], job["page_folder"], job["code"], permalink, in_reels, privacy,
+                        published, vstatus)
+        if story_note:
+            log.warning("REEL_ALSO_STORY job=%s page=%s code=%s - Facebook tự tạo Tin sau khi đăng Reel",
+                        job["id"], job["page_folder"], job["code"])
+        job.update(db.update_job(job["id"], reel_check=note[:500]))
     except meta.GraphError as e:
-        if meta.object_not_ready(e):
-            # Reel vừa lên, Meta chưa cho comment (#100/33) -> tự chờ rồi thử lại, không bắt chủ shop bấm tay.
-            delays = [int(x) for x in (s.get("comment_not_ready_delays_sec") or [30, 60, 120, 300, 600])]
-            n = int(job.get("comment_wait_tries") or 0)
-            if n < len(delays):
-                run_at = _fmt(_now() + timedelta(seconds=delays[n]))
-                log.info("COMMENT_NOT_READY job=%s try=%s/%s chờ %ss", job["id"], n + 1, len(delays), delays[n])
-                return _set(job, RETRY_WAIT, step="HISTORY_SAVED", run_at=run_at, comment_wait_tries=n + 1,
-                            error_code="COMMENT_NOT_READY",
-                            error_message=f"Reel đã lên nhưng Meta chưa cho comment (bài đang xử lý). "
-                                          f"Tự thử lại lúc {run_at[11:19]} (lần {n + 1}/{len(delays)}).")
-        if e.kind == meta.TRANSIENT and int(job["attempts"]) < int(s.get("retry_max_attempts", 3)):
-            _fail(job, e.kind, e.code, "Comment link lỗi tạm thời - Reel đã đăng, chỉ thử lại comment.", s)
-            return job
-        if e.kind == meta.TOKEN:
-            set_page_token_problem(job["page_folder"], f"Page {job['page_name']} cần lấy token mới (mã 190).")
-        return _set(job, COMMENT_FAILED, comment_status="FAILED", error_code=e.code,
-                    error_message=f"Reel đã đăng nhưng comment link lỗi: {e.message} Bấm 'Đăng lại comment' hoặc đăng tay.")
-    log.info("COMMENT_POSTED job=%s comment=%s", job["id"], cid)
-    db.update_job(job["id"], comment_id=cid, comment_status="OK")
-    status, pin, msg = _verify_first_comment(target, cid, s, token)
-    _set(job, status, step="DONE", comment_id=cid, comment_status="OK", pin_status=pin, error_code=None,
-         error_message=None, msg=msg)
+        job.update(db.update_job(job["id"], reel_check=f"REEL_CHECK_ERROR {e.code}"))
+        log.warning("REEL_CHECK_ERROR job=%s %s", job["id"], e.code)
+
+
+def _finalize_posted(job: dict[str, Any]) -> dict[str, Any]:
+    """Reel đã lên: chốt Đã đăng. Từ 10/12/2026 KHÔNG đăng comment / ghim link nữa -
+    link Set của bài chỉ đưa vào Botcake (flow + keyword), khách nhắn inbox thì Botcake trả link."""
+    _set(job, POSTED, step="DONE", comment_status="OFF", error_code=None, error_message=None,
+         msg="Reel đã đăng - không đăng comment (link Set đưa vào Botcake)")
     _snapshot("after_job")
     return job
-
-
-def _verify_first_comment(target: str, cid: str, s: dict[str, Any], token: str) -> tuple[str, str, str]:
-    """Đọc lại comment cấp 1 đầu tiên của Reel qua Graph API. Không bao giờ chặn lịch đăng:
-    kết quả nào cũng là trạng thái cuối, không có bước tay."""
-    version, timeout = s.get("graph_version", "v27.0"), int(s.get("command_timeout_sec", 120))
-    tries = max(1, int(s.get("first_comment_check_times", 3)))
-    first = None
-    for i in range(tries):
-        try:
-            first = meta.first_comment(target, token, version, timeout)
-        except meta.GraphError as e:
-            log.info("FIRST_COMMENT_CHECK_ERROR comment=%s code=%s", cid, e.code)
-            first = None
-        if first:
-            break
-        if i < tries - 1:
-            _sleep(float(s.get("first_comment_check_sec", 3)))  # Meta có thể chậm vài giây mới liệt kê comment
-    if meta.same_comment(first, cid):
-        return PIN_AUTO_DONE, PIN_AUTO_FIRST, "Comment link là comment đầu tiên của Reel (đã kiểm qua Graph API)"
-    if first:
-        return POSTED, PIN_AUTO_NOT_FIRST, "Comment link đã đăng nhưng không đứng đầu (đã có comment khác trước)"
-    return POSTED, PIN_AUTO_UNCHECKED, "Comment link đã đăng - Meta chưa trả kết quả kiểm vị trí"
 
 
 def _reconcile_and_continue(job: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
@@ -610,9 +615,6 @@ def job_action(job_id: str, action: str) -> dict[str, Any]:
         set_page_token_problem(job["page_folder"], None)
         _set(job, QUEUED, step="NEW", attempts=0, video_id=None, run_at=now, error_code=None, error_message=None,
              msg="Chủ shop bấm Thử lại")
-    elif action == "retry_comment" and st == COMMENT_FAILED:
-        _set(job, RETRY_WAIT, step="HISTORY_SAVED", attempts=0, comment_wait_tries=0, run_at=now,
-             msg="Chủ shop bấm Đăng lại comment")
     elif action == "checked_not_posted" and st == NEEDS_CHECK:
         _set(job, QUEUED, step="NEW", attempts=0, video_id=None, run_at=now, error_code=None, error_message=None,
              msg="Chủ shop đã kiểm tra Page: Reel CHƯA có - đăng lại")
@@ -624,10 +626,10 @@ def job_action(job_id: str, action: str) -> dict[str, Any]:
         else:
             ref = "manual-check"
         db.record_posted(job, ref)
-        _set(job, COMMENT_FAILED, step="HISTORY_SAVED", post_id=ref, comment_status="FAILED",
-             ai_label_status=AI_NEEDS_MANUAL, pin_status=None,
-             error_code="COMMENT_NOT_SENT", error_message="Reel đã có trên Page - bấm Đăng lại comment hoặc đăng tay.",
+        _set(job, POSTED, step="DONE", post_id=ref, comment_status="OFF", ai_label_status=AI_NEEDS_MANUAL,
+             pin_status=None, error_code=None, error_message=None,
              msg="Chủ shop đã kiểm tra Page: Reel ĐÃ có - ghi Lịch sử, không đăng lại")
+        botcake_push.auto_after_post(db.get_job(job_id), cfg.load_settings())
     elif action == "ai_confirm" and st in POSTED_STATES:
         db.update_job(job_id, ai_label_status=AI_CONFIRMED)
         db.add_event(job_id, st, job["step"], "Chủ shop xác nhận thấy nhãn AI trên Reel")
@@ -642,7 +644,7 @@ def job_action(job_id: str, action: str) -> dict[str, Any]:
 # Bài đang chờ / đang đăng không xóa được (tránh mất dấu bài đang chạy).
 DELETE_BLOCKED = (QUEUED, POSTING, RETRY_WAIT)
 # Nút Đăng lại chỉ có ở 3 trạng thái này.
-REPOST_STATES = (CANCELLED, FAILED, COMMENT_FAILED)
+REPOST_STATES = (CANCELLED, FAILED)
 
 
 def delete_job(job_id: str) -> dict[str, Any]:
@@ -666,19 +668,13 @@ def delete_job(job_id: str) -> dict[str, Any]:
 def repost_job(job_id: str) -> dict[str, Any]:
     """Đăng lại từ màn Lịch sử.
     - Đã hủy / Lỗi: tạo BÀI MỚI từ đúng clip trên Drive + link hiện tại của mã đó, đăng lại từ đầu qua luồng thường.
-    - Đã đăng - comment lỗi: Reel ĐÃ có trên Page -> chỉ đăng lại comment (đăng lại Reel = đăng trùng)."""
+    (Không còn bước comment: bài đã đăng thì không có nút Đăng lại.)"""
     job = db.get_job(job_id)
     if not job:
         return {"ok": False, "message": "Không tìm thấy bài."}
     st = job["status"]
     if st not in REPOST_STATES:
         return {"ok": False, "message": f"Không đăng lại bài ở trạng thái {STATUS_LABEL.get(st, st)}."}
-    if st == COMMENT_FAILED:
-        r = job_action(job_id, "retry_comment")
-        if r["ok"]:
-            r["message"] = "Reel đã có trên Page - chỉ đăng lại comment link (không đăng trùng Reel)."
-            r["mode"] = "comment"
-        return r
     if job["step"] in AFTER_FINISH:
         return {"ok": False, "message": "Bài lỗi sau khi đã gửi lệnh đăng - Reel có thể đã lên. "
                                         "Kiểm tra Page trước, không đăng lại để tránh trùng."}
@@ -718,6 +714,8 @@ def view() -> dict[str, Any]:
     for j in jobs:
         j["label"] = STATUS_LABEL.get(j["status"], j["status"])
         j["events"] = db.job_events(j["id"])
+        if j["status"] in POSTED_STATES:
+            j["botcake"] = botcake_push.status_for(j["page_folder"], j["code"])
     pages = cfg.load_pages()
     return {
         "jobs": jobs,

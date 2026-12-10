@@ -42,6 +42,7 @@ def fake_urlopen(req, timeout=0):
 
 bc.urllib.request.urlopen = fake_urlopen
 PID, KEY = "1261999110338418", "bc_test_key_123456"
+UTOK = "bc_user_token_987654321"
 URL = f"https://botcake.io/api/public_api/v1/pages/{PID}/keywords"
 
 
@@ -82,14 +83,16 @@ def test_4_only_documented_endpoints():
     REPLY[f"{bc.BASE}/{PID}/flows"] = (201, {"success": True, "data": {"flow_id": 77, "name": "x"}})
     REPLY[URL] = (201, {"success": True, "data": {"id": 901, "active": False}})
     REPLY[f"{URL}/901/status"] = (200, {"success": True, "data": {"id": 901, "active": True}})
+    bc._save_user_token(UTOK)
     assert bc.create_flow(PID, KEY, "Váy 9.12.2", "Dạ link", "Mua ngay", "https://s.shopee.vn/A") == "77"
     m, url, h, data = CALLS[-1]
     body = json.loads(data)
     assert m == "POST" and url.endswith("/flows") and "send_method" not in body
     assert body["blocks"][0]["cards"][0]["buttons"][0] == {"type": "url", "title": "Mua ngay", "url": "https://s.shopee.vn/A"}
-    assert h.get("Access-token") == KEY
+    assert h.get("Access-token") == KEY and h.get("User-access-token") == UTOK   # create_flow: pageToken + userToken
     assert bc.create_keyword(PID, KEY, ["váy dài"], "77") == "901"
     m, url, h, data = CALLS[-1]
+    assert "User-access-token" not in h                                       # keyword: chỉ key Page
     assert url == URL and json.loads(data) == {"match_type": "contains", "phrases": ["váy dài"], "flow_id": 77,
                                                "audience": "customer", "repeat": "always"}
     bc.set_keyword_active(PID, KEY, "901")
@@ -114,6 +117,39 @@ def test_4_only_documented_endpoints():
     paths = set(re.findall(r'_request\("(?:GET|POST)", page_id, f?"([^"]+)"', src))
     assert paths == {"keywords", "flows", "keywords/{keyword_id}/status"}, paths
     assert "keywords/create" not in src.split('"""', 2)[2] and "keywords/update" not in src.split('"""', 2)[2]
+
+
+
+def test_5_user_token_for_create_flow():
+    """Tài liệu: create_flow security [pageToken + userToken]; list_pages chỉ userToken. Token không lộ ra log / UI."""
+    REPLY.clear()
+    CALLS.clear()
+    bc._save_keys({PID: KEY})
+    bc._save_user_token(None)
+    try:
+        bc.create_flow(PID, KEY, "x", "y", "Mua", "https://s.shopee.vn/A")
+        raise AssertionError("phải báo thiếu user token")
+    except bc.BotcakeError as e:
+        assert e.code == "user_token_required" and "Cài đặt" in e.message
+    assert CALLS == []                                                        # thiếu token: không gọi Botcake
+    pages_url = f"{bc.BASE}?limit=100"
+    REPLY[pages_url] = (401, {"success": False, "error_code": "invalid_token", "message": "bad"})
+    r = bc.save_user_token("wrong_user_tok_1")
+    assert not r["ok"] and not bc.user_token()
+    REPLY[pages_url] = (200, {"success": True, "data": [{"page_id": PID, "name": "HDL"}]})
+    r = bc.save_user_token(UTOK)
+    assert r["ok"] and bc.user_token() == UTOK and r["missing"] == []
+    m, url, h, data = CALLS[-1]
+    assert m == "GET" and url == pages_url and h.get("User-access-token") == UTOK and "Access-token" not in h
+    assert bc.load_keys() == {PID: KEY}                                        # user token không lẫn vào key Page
+    bc._save_keys({PID: KEY, "222222": "k2_000000000"})
+    assert bc.user_token() == UTOK                                            # lưu key Page không xóa user token
+    from app import main
+    assert main.botcake_user_token_info() == {"has_token": True}
+    assert UTOK not in json.dumps(main.botcake_user_token_check(), ensure_ascii=False)
+    log_txt = "".join(p.read_text(encoding="utf-8", errors="ignore") for p in Path("logs").glob("*.log")) if Path("logs").exists() else ""
+    assert UTOK not in log_txt
+    assert bc.delete_user_token()["ok"] and not bc.user_token() and bc.load_keys()[PID] == KEY
 
 
 if __name__ == "__main__":

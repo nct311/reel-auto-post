@@ -49,8 +49,8 @@ def daily(day: str) -> dict[str, Any]:
     held_plan = [r for r in plan if r["status"] in (scheduler.HELD, scheduler.NO_CLIP, scheduler.WAIT_LINK)]
     # 1 danh sách duy nhất "Bài bị giữ / lỗi", mỗi dòng có cách Thử lại
     problems = []
-    for j in st(pub.FAILED, pub.NEEDS_CHECK, pub.HELD, pub.COMMENT_FAILED):
-        act = {pub.FAILED: "retry", pub.HELD: "retry", pub.COMMENT_FAILED: "retry_comment"}.get(j["status"])
+    for j in st(pub.FAILED, pub.NEEDS_CHECK, pub.HELD):
+        act = {pub.FAILED: "retry", pub.HELD: "retry"}.get(j["status"])
         if j["status"] in (pub.FAILED, pub.HELD) and j["step"] in pub.AFTER_FINISH:
             act = None
         problems.append({"kind": "job", "id": j["id"], "action": act,
@@ -77,8 +77,6 @@ def daily(day: str) -> dict[str, Any]:
         "held": len(held_plan) + len(st(pub.HELD)),
         "failed": len(st(pub.FAILED, pub.NEEDS_CHECK)),
         "missed": len([r for r in plan if r["status"] == scheduler.MISSED]),
-        "comment_first": len(st(pub.PIN_AUTO_DONE)),
-        "comment_not_first": len([j for j in st(pub.POSTED) if j.get("comment_status") == "OK"]),
         "ai_unconfirmed": [{"page": j["page_name"], "code": j["code"], "post_id": j["post_id"]}
                            for j in st(*pub.POSTED_STATES) if j.get("ai_label_status") != pub.AI_CONFIRMED],
         "same_minute": len(times) - len(set(times)),
@@ -167,16 +165,9 @@ def posted(*, day: str = "", page: str = "", limit: int = 500) -> dict[str, Any]
             continue
         if page and j["page_folder"] != page:
             continue
-        if j["status"] == pub.PIN_AUTO_DONE:
-            cmt = "PIN_AUTO_DONE"
-        elif j.get("comment_status") == "OK":
-            cmt = "COMMENT_POSTED"
-        elif j.get("comment_status") == "SKIPPED":
-            cmt = "NO_COMMENT"
-        else:
-            cmt = "COMMENT_FAILED"
+        bc = botcake_push.status_for(j["page_folder"], j["code"])
         out.append({"id": j["id"], "at": at, "page_folder": j["page_folder"], "page_name": j["page_name"],
-                    "code": j["code"], "post_id": pid, "url": reel_url(j), "comment": cmt,
+                    "code": j["code"], "post_id": pid, "url": reel_url(j), "botcake": bc,
                     "ai_label": "CONFIRMED" if j.get("ai_label_status") == pub.AI_CONFIRMED else "UNCONFIRMED"})
     out.sort(key=lambda x: x["at"], reverse=True)
     return {"total": len(out), "rows": out[:limit]}

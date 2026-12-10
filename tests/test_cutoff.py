@@ -143,8 +143,78 @@ def test_9_default_cutoff_is_10_12():
         library.auto_mark_cutoff()
         assert [src(i) for i in ("N1", "N2", "N3")] == ["AUTO_CUTOFF_7_12"] * 3
         assert src("N4") is None and src("N5") is None
-        assert library.clip_view()["cutoff"]["label"] == "10/12"
+        v = library.clip_view()
+        assert v["cutoff"]["label"] == "10/12"
+        items = {c["id"]: c for g in v["pages"] for f in g["folders"] for c in f["clips"]}
+        assert all(items[i]["before_cutoff"] for i in ("N1", "N2", "N3"))   # giao diện tick sẵn
+        assert not items["N4"]["before_cutoff"] and not items["N5"]["before_cutoff"]
+        library.unmark_many(["N2"])                                          # chủ shop bỏ tick 10.12.1
+        items = {c["id"]: c for g in library.clip_view()["pages"] for f in g["folders"] for c in f["clips"]}
+        assert items["N2"]["cut_excluded"] and not items["N2"]["posted"] and not items["N1"]["cut_excluded"]
+        html = Path("app/static/index.html").read_text(encoding="utf-8")
+        assert "before_cutoff" in html and "data-cutids" in html and "isCutPosted" in html
     finally:
+        cfg.load_settings = lambda: {**_real_settings(), "first_run_cutoff": "2026-12-07"}
+
+
+def test_10_cannot_complete_before_first_scan():
+    """Bấm Hoàn tất khi Drive chưa quét xong -> bị chặn (tool chưa kịp tick sẵn folder đến ngày cắt)."""
+    from fastapi import HTTPException
+    from app import main
+    db.set_state("first_run_completed", "false")
+    saved = dict(main.scanner.state)
+    try:
+        for st in ({"running": True, "ok": None}, {"running": False, "ok": None}, {"running": True, "ok": True}):
+            main.scanner.state.update(st)
+            try:
+                main.first_run_complete()
+                raise AssertionError("phải chặn Hoàn tất khi " + str(st))
+            except HTTPException as e:
+                assert e.status_code == 409
+            assert not db.first_run_completed()
+        main.scanner.state.update(running=False, ok=True)
+        assert main.first_run_complete()["ok"] and db.first_run_completed()
+    finally:
+        main.scanner.state.clear()
+        main.scanner.state.update(saved)
+
+
+
+def test_11_completed_with_old_cutoff_catches_up_once():
+    """Máy thật 10/12: đã Hoàn tất lần đầu khi ngày cắt còn 7/12 -> 8.12-10.12 vẫn Chưa đăng.
+    Lên bản mới (ngày cắt 10/12): tự bù 1 lần mọi clip <= 10.12; không đụng clip đã bỏ tick, bài đang đăng, từ 11.12."""
+    cfg.load_settings = lambda: {**_real_settings(), "first_run_cutoff": "2026-12-07"}
+    db.set_state("first_run_completed", "false")
+    PG = "10.Page Cũ"
+    Path(cfg.PAGES_FILE).write_text(
+        Path(cfg.PAGES_FILE).read_text(encoding="utf-8").replace("pages:", f"pages:\n- drive_folder: {PG}\n  page_name: Page Cũ\n  enabled: true", 1),
+        encoding="utf-8")
+    db.replace_page_clips(PG, [clip("O1", "6.12.1.mp4"), clip("O2", "8.12.1.mp4"), clip("O3", "9.12.2.mp4"),
+                               clip("O4", "10.12.1.mp4"), clip("O5", "10.12.2.mp4"), clip("O6", "11.12.1.mp4"),
+                               clip("O7", "9.12.1.mp4")], True)
+    library.auto_mark_cutoff()
+    library.complete_first_run()                                   # hoàn tất với ngày cắt cũ 7/12
+    assert src("O1") == "AUTO_CUTOFF_7_12" and src("O2") is None
+    library.unmark_many(["O1"])                                    # chủ shop bỏ tick sau đó
+    db.mark_manual([dict(db.all_clips_map()["O7"]) if hasattr(db, "all_clips_map") else
+                    next(c for c in db.all_clips() if c["drive_id"] == "O7")], db.SRC_MANUAL)
+    library.unmark_many(["O7"])                                    # bỏ tick 1 clip đánh dấu tay
+    db._q("INSERT INTO post_jobs (id, page_folder, page_name, code, clip_id, clip_name, clip_path, caption, comment, "
+          "status, step, run_at, dry_run, created_at, updated_at) VALUES ('jq','10.Page Cũ','Page Cũ','10.12.2','O5',"
+          "'10.12.2.mp4','/x','c','','QUEUED','NEW','2026-12-10 20:00:00',0,'t','t')")
+    try:
+        cfg.load_settings = _real_settings                         # cập nhật lên bản có ngày cắt 10/12
+        r = library.auto_mark_cutoff()
+        assert [src(i) for i in ("O2", "O3", "O4")] == ["AUTO_CUTOFF_7_12"] * 3, r
+        assert src("O1") is None and src("O7") is None             # đã bỏ tick -> không tự tick lại
+        assert src("O5") is None                                   # đang trong Hàng chờ -> không đụng
+        assert src("O6") is None                                   # 11.12 vẫn Chưa đăng
+        library.cutoff_scan_done()                                 # quét Drive trọn vẹn xong -> chỉ bù 1 lần
+        db._q("DELETE FROM post_history WHERE drive_file_id='O2'")
+        assert library.auto_mark_cutoff()["added"] == 0 and src("O2") is None
+        assert "library.cutoff_scan_done()" in Path("app/scanner.py").read_text(encoding="utf-8")
+    finally:
+        db._q("DELETE FROM post_jobs WHERE id='jq'")
         cfg.load_settings = lambda: {**_real_settings(), "first_run_cutoff": "2026-12-07"}
 
 

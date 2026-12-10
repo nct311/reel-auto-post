@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from tests.mp4util import fake_mp4
 from app import auth, backup
 from app import config as cfg
 from app import db
@@ -108,12 +109,13 @@ SIZE = [2048]
 
 
 def f_copy(src, dest_dir, timeout=120):
-    (Path(dest_dir) / "clip.mp4").write_bytes(b"x" * SIZE[0])
+    (Path(dest_dir) / "clip.mp4").write_bytes(fake_mp4(SIZE[0]))
 
 
 meta.exchange_long_lived, meta.me_accounts, meta.debug_token = f_exchange, f_accounts, f_debug
 meta.check_page_token, meta.reels_start, meta.reels_upload = f_check, f_start, f_upload
 meta.reels_finish, meta.video_status, meta.post_comment, meta.first_comment = f_finish, f_status, f_comment, f_first
+meta.page_reel_ids, meta.page_stories = (lambda *a, **k: []), (lambda *a, **k: [])  # không gọi mạng thật
 rclone_client.copy_file = f_copy
 
 cfg.save_pages([{"drive_folder": f"{i}.{n}", "page_name": n, "page_id": "", "enabled": True, "slots": [1, 2]}
@@ -189,10 +191,10 @@ def test_3_post_one_reel_per_via_lands_on_right_page():
     ja = post_one("Page A1", "9.12.1")
     CLOCK[0] = CLOCK[0].replace(minute=30)
     jb = post_one("Page B2", "9.12.1")
-    assert ja["status"] == pub.PIN_AUTO_DONE and jb["status"] == pub.PIN_AUTO_DONE, (ja, jb)
+    assert ja["status"] == pub.POSTED and jb["status"] == pub.POSTED, (ja, jb)
     starts = [c for c in CALLS if c[0] == "start"]
     assert starts == [("start", "111", ptok("long-A", "111")), ("start", "222", ptok("long-B", "222"))]
-    assert ("comment", "111_79111", ptok("long-A", "111")) in CALLS and ("comment", "222_79222", ptok("long-B", "222")) in CALLS
+    assert not [c for c in CALLS if c[0] == "comment"]  # 10/12/2026: không đăng comment ghim
 
 
 def test_4_via_token_death_stops_only_that_via():
@@ -208,7 +210,7 @@ def test_4_via_token_death_stops_only_that_via():
     assert ja2["status"] == pub.FAILED and not [c for c in CALLS if c[0] == "start" and c[1] == "112"]
     CLOCK[0] = CLOCK[0].replace(hour=10, minute=20)
     jb = post_one("Page B1", "9.12.2")
-    assert jb["status"] == pub.PIN_AUTO_DONE  # via B vẫn đăng bình thường
+    assert jb["status"] == pub.POSTED  # via B vẫn đăng bình thường
     st = {v["name"]: v for v in auth.status()["vias"]}
     assert st["Nick Lan"]["level"] == "ERROR" and st["Nick Hoa"]["level"] == "OK"
     assert auth.page_token_info(page("Page A2"))["level"] == "ERROR"

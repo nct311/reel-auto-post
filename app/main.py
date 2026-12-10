@@ -195,6 +195,13 @@ def posted_unmark(body: dict[str, Any] = Body(...)):
 
 @app.post("/api/first-run/complete")
 def first_run_complete():
+    # Hoàn tất trước khi quét Drive xong = tool chưa kịp tick sẵn các folder đến ngày cắt -> chặn.
+    st = scanner.state
+    if st.get("running"):
+        raise HTTPException(409, "Đang quét Drive - tool đang tick sẵn các folder đến ngày cắt. Chờ quét xong rồi bấm "
+                                 "Đánh dấu đã đăng và Hoàn tất.")
+    if st.get("ok") is None:
+        raise HTTPException(409, "Chưa quét Drive xong lần nào - chờ lượt quét đầu tiên xong rồi mới Hoàn tất.")
     return library.complete_first_run()
 
 
@@ -333,6 +340,29 @@ def botcake_key_delete(body: dict[str, Any] = Body(...)):
     if not r["ok"]:
         raise HTTPException(400, r["message"])
     return r
+
+
+@app.get("/api/botcake/user-token")
+def botcake_user_token_info():
+    return {"has_token": bool(botcake_api.user_token())}  # không bao giờ trả token
+
+
+@app.post("/api/botcake/user-token")
+def botcake_user_token_save(body: dict[str, Any] = Body(...)):
+    r = botcake_api.save_user_token(str(body.get("token") or ""))
+    if not r["ok"]:
+        raise HTTPException(400, r["message"])
+    return r
+
+
+@app.post("/api/botcake/user-token/check")
+def botcake_user_token_check():
+    return botcake_api.check_user_token(None, list(botcake_api.load_keys()))
+
+
+@app.post("/api/botcake/user-token/delete")
+def botcake_user_token_delete():
+    return botcake_api.delete_user_token()
 
 
 @app.post("/api/botcake/export")
@@ -691,7 +721,7 @@ def run() -> None:
     atexit.register(recovery.mark_clean_shutdown)
     if not db.first_run_completed():
         log.info("FIRST_RUN_MODE scheduler_locked=true history=%s", db.history_count())
-        library.auto_mark_cutoff()  # dùng ngay dữ liệu quét lần trước; lượt quét mới sẽ bổ sung
+    library.auto_mark_cutoff()  # dùng ngay dữ liệu quét lần trước; lượt quét mới sẽ bổ sung
     log.info("RECOVERY_DONE unclean=%s kept=%s resumed=%s manual=%s", rep_["unclean"], rep_["kept"],
              rep_["resumed"], rep_["manual"])
     health.monitor.start_background()  # nhịp tim 1 phút, sức khỏe + sao lưu + dọn dẹp 5 phút

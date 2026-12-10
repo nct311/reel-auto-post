@@ -39,7 +39,7 @@ def test_1_delete_posted_row_keeps_reel_and_no_repost():
     jid = make()
     h.run()
     j = h.job(jid)
-    assert j["status"] == pub.PIN_AUTO_DONE
+    assert j["status"] == pub.POSTED
     day = j["run_at"][:10]
     assert report.daily(day)["posted"] == 1
     calls_before = len(h.CALLS)
@@ -86,7 +86,7 @@ def test_4_repost_failed_job_creates_new_job_and_posts():
     assert new != old and h.job(new)["clip_id"] == h.job(old)["clip_id"] and h.job(new)["code"] == "7.12.1"
     h.run()
     n = h.job(new)
-    assert n["status"] == pub.PIN_AUTO_DONE and n["post_id"], n
+    assert n["status"] == pub.POSTED and n["post_id"], n
     assert h.job(old)["status"] == pub.FAILED                     # dòng cũ giữ nguyên, có dòng mới
     assert len([c for c in h.CALLS if c[0] == "finish"]) == 1     # đúng 1 Reel lên
     # bấm Đăng lại lần nữa ở dòng lỗi cũ: clip đã đăng thành công -> từ chối, không trùng
@@ -97,19 +97,16 @@ def test_4_repost_failed_job_creates_new_job_and_posts():
     assert {x["id"] for x in hist} == {old, new}
 
 
-def test_5_repost_comment_failed_only_retries_comment():
+def test_5_posted_row_has_no_comment_repost():
+    """10/12/2026: không còn comment ghim -> bài đã đăng không có Đăng lại / Đăng lại comment; bài cũ COMMENT_FAILED cũng vậy."""
     setup()
-    h.SCRIPT["comment"] = [meta.GraphError(meta.PERMANENT, "META_ERROR", "lỗi")]
     jid = make()
     h.run()
-    assert h.job(jid)["status"] == pub.COMMENT_FAILED
-    starts = len([c for c in h.CALLS if c[0] == "start"])
-    r = pub.repost_job(jid)
-    assert r["ok"] and r["mode"] == "comment" and "không đăng trùng Reel" in r["message"]
-    h.run()
-    assert h.job(jid)["status"] == pub.PIN_AUTO_DONE
-    assert len([c for c in h.CALLS if c[0] == "start"]) == starts  # không đăng lại Reel
-    assert len(db.list_jobs(limit=100)) == 1
+    assert h.job(jid)["status"] == pub.POSTED and "comment" not in [c[0] for c in h.CALLS]
+    assert not pub.repost_job(jid)["ok"]
+    db.update_job(jid, status=pub.COMMENT_FAILED)                  # bài cũ trước bản này
+    assert not pub.repost_job(jid)["ok"] and not pub.job_action(jid, "retry_comment")["ok"]
+    assert pub.STATUS_LABEL[pub.COMMENT_FAILED] == "Đã đăng"
 
 
 def test_6_repost_cancelled_and_refused_states():
@@ -131,7 +128,7 @@ def test_7_ui_buttons():
     html = (Path(pub.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
     assert 'id="hDelAll"' in html and "data-hdel" in html and "data-hre" in html
     assert "Xóa dòng log này?" in html and "Chỉ xóa hiển thị trong app, không xóa Reel đã đăng trên Facebook" in html
-    assert "REPOST_ST = ['CANCELLED','FAILED','COMMENT_FAILED']" in html
+    assert "REPOST_ST = ['CANCELLED','FAILED']" in html
     assert "/api/history/delete-filtered" in html and "/api/history/repost" in html
 
 

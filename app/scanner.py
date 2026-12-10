@@ -115,12 +115,15 @@ class Scanner:
         if missing:
             msg += f"; {len(missing)} Page không còn thấy trên Drive"
         self.state.update(ok=not failed, finished_at=db.now_iso(), current="", message=msg + ".")
+        if not failed:
+            library.cutoff_scan_done()
         log.info("SCAN_DONE %s", msg)
         return self.state
 
 
 def _auto_cutoff() -> None:
-    """Lần chạy đầu: tự đánh dấu folder <= ngày cắt (không chạy sau Hoàn tất). Lỗi ở đây không làm hỏng lượt quét."""
+    """Lần chạy đầu: tự đánh dấu folder <= ngày cắt. Máy đã Hoàn tất với ngày cắt cũ: bù 1 lần tới ngày cắt mới.
+    Lỗi ở đây không làm hỏng lượt quét."""
     try:
         library.auto_mark_cutoff()
     except Exception as e:  # noqa: BLE001

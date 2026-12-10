@@ -254,8 +254,23 @@ def reels_finish(page_id: str, video_id: str, token: str, version: str, descript
 
 def video_status(video_id: str, token: str, version: str, timeout: int) -> dict[str, Any]:
     """Đọc lại video để đối chiếu (FR-24): status + post_id nếu Meta đã tạo bài."""
-    q = urllib.parse.urlencode({"fields": "status,post_id,permalink_url", "access_token": token})
+    q = urllib.parse.urlencode({"fields": "status,post_id,permalink_url,published,privacy", "access_token": token})
     return _request("GET", f"{GRAPH_HOST}/{version}/{video_id}?{q}", timeout=timeout)
+
+
+def page_reel_ids(page_id: str, token: str, version: str, timeout: int, limit: int = 25) -> list[str]:
+    """GET /{page-id}/video_reels - danh sách Reel của Page (chỉ đọc), để xác nhận video vừa đăng là Reel."""
+    q = urllib.parse.urlencode({"fields": "id", "limit": limit, "access_token": token})
+    r = _request("GET", f"{GRAPH_HOST}/{version}/{page_id}/video_reels?{q}", timeout=timeout)
+    return [str(x.get("id")) for x in r.get("data") or [] if x.get("id")]
+
+
+def page_stories(page_id: str, token: str, version: str, timeout: int, limit: int = 10) -> list[dict[str, Any]]:
+    """GET /{page-id}/stories - Tin của Page (chỉ đọc). App KHÔNG bao giờ đăng Tin; dùng để phát hiện
+    Facebook tự chia sẻ Reel sang Tin (gặp thật 09-10/12/2026: Tin dạng ảnh xuất hiện ~3 giây sau Reel)."""
+    q = urllib.parse.urlencode({"limit": limit, "access_token": token})
+    r = _request("GET", f"{GRAPH_HOST}/{version}/{page_id}/stories?{q}", timeout=timeout)
+    return list(r.get("data") or [])
 
 
 MIN_GRAPH_VERSION = 27

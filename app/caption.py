@@ -2,10 +2,10 @@
 
 Caption đăng lên Meta (chủ shop chốt 09/12/2026: dòng link xuống CUỐI caption):
     <câu mở đầu>                                        ┐
-    👇 Đủ link ở bình luận                               ├ caption chính: dưới 150 ký tự, đúng 6 hashtag
+    💬 Nhắn tin Page để nhận đủ link                     ├ caption chính: dưới 150 ký tự, đúng 6 hashtag
     #ShopeeVN #ShopeeFinds #ShopeeHaul #<3 hashtag danh mục> ┘
     Link mua giảm 20%: <link chính>                      <- DÒNG CUỐI, tính NGOÀI 150 ký tự
-Comment ghim vẫn giữ "Link mua giảm 20%: <link chính>" ở DÒNG ĐẦU.
+Từ 10/12/2026 KHÔNG đăng comment ghim nữa: link Set chỉ đưa vào Botcake (khách nhắn inbox -> Botcake trả link).
 
 Tên hiển thị "Link mua giảm 20%": Graph API (Reels finish / comments) KHÔNG có trường đặt tên cho link;
 thẻ xem trước link do Facebook tự lấy tiêu đề từ trang Shopee (og:title) và tool không đổi được.
@@ -31,7 +31,7 @@ from .linkdoc import LinkDoc
 
 MAX_LEN = 149  # caption chính "dưới 150 ký tự" (không tính dòng link chính)
 LINK_LABEL = "Link mua giảm 20%"  # tên hiển thị link chính - dùng y hệt ở caption và dòng đầu comment ghim
-POINTER = "👇 Đủ link ở bình luận"
+POINTER = "💬 Nhắn tin Page để nhận đủ link"  # 10/12/2026: bỏ comment ghim, link Set gửi qua Botcake
 
 # Mẫu câu mở đầu: chỉ khen / gợi ý phối đồ, KHÔNG có giá, khuyến mãi, quà tặng, thông số.
 OPENINGS = [

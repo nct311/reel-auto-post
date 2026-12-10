@@ -19,6 +19,7 @@ def clip_view() -> dict[str, Any]:
     hist = db.history_map()
     groups: dict[str, dict[str, Any]] = {}
     counts = {"posted": 0, "unposted": 0}
+    cutoff, excluded = cutoff_date(), _cutoff_excluded()
     for c in db.all_clips():
         page = pages.get(c["page_folder"])
         if page is None:
@@ -33,6 +34,10 @@ def clip_view() -> dict[str, Any]:
             "src": h["src"] if h else None, "post_id": h["post_id"] if h else None,
             "posted_at": h["posted_at"] if h else None, "marked_at": h["marked_at"] if h else None,
         }
+        # lần chạy đầu: clip có ngày <= ngày cắt được tick sẵn (trừ clip chủ shop đã bỏ tick)
+        d = clip_date(c["day"], c["month"], cutoff)
+        item["before_cutoff"] = d is not None and d <= cutoff
+        item["cut_excluded"] = c["drive_id"] in excluded
         pg = groups.setdefault(c["page_folder"], {"page": c["page_folder"], "page_name": page["page_name"],
                                                    "folders": {}})
         if c["code_key"]:
@@ -54,6 +59,8 @@ def clip_view() -> dict[str, Any]:
 
 # ---------------- lần chạy đầu: tự đánh dấu theo ngày cắt ----------------
 CUTOFF_EXCLUDED_KEY = "cutoff_unmarked_ids"  # clip chủ shop đã bỏ đánh dấu tự động -> không tự tick lại
+CUTOFF_APPLIED_KEY = "cutoff_applied"        # ngày cắt đã áp dụng đủ (sau 1 lượt quét Drive trọn vẹn)
+IN_FLIGHT = ("QUEUED", "POSTING", "RETRY_WAIT", "NEEDS_CHECK")  # bài đang chạy: không tự đánh dấu
 
 
 def cutoff_date() -> date:
@@ -89,24 +96,36 @@ def auto_mark_cutoff() -> dict[str, Any]:
     """Chỉ chạy khi CHƯA Hoàn tất đánh dấu lần đầu: mọi clip trong folder ngày/buổi có ngày <= ngày cắt
     tự ghi PostHistory nguồn AUTO_CUTOFF_7_12. Folder sau ngày cắt giữ Chưa đăng. Clip chủ shop đã bỏ
     đánh dấu thì không tự tick lại. Gọi lại nhiều lần vẫn an toàn (INSERT OR IGNORE)."""
-    if db.first_run_completed():
-        return {"ok": True, "added": 0, "skipped": "FIRST_RUN_DONE"}
     cutoff = cutoff_date()
+    catch_up = db.first_run_completed()
+    if catch_up and db.get_state(CUTOFF_APPLIED_KEY) == cutoff.isoformat():
+        return {"ok": True, "added": 0, "skipped": "FIRST_RUN_DONE"}
+    # catch_up: máy đã Hoàn tất lần đầu với ngày cắt CŨ (vd 7/12) -> bù 1 lần cho tới ngày cắt mới (10/12)
     pages = {p["drive_folder"] for p in cfg.load_pages()}
     posted = db.posted_ids()
     excluded = _cutoff_excluded()
+    busy = {j["clip_id"] for j in db.list_jobs(IN_FLIGHT, limit=5000)} if catch_up else set()
     todo = []
     for c in db.all_clips():
         if c["page_folder"] not in pages or c["drive_id"] in posted or c["drive_id"] in excluded:
+            continue
+        if c["drive_id"] in busy:
             continue
         d = clip_date(c["day"], c["month"], cutoff)
         if d is not None and d <= cutoff:
             todo.append(c)
     added = db.mark_manual(todo, db.SRC_AUTO_CUTOFF)[0] if todo else 0
     if added:
-        log.info("FIRST_RUN_AUTO_CUTOFF cutoff=%s added=%s pages=%s", cutoff.isoformat(), added,
+        log.info("%s cutoff=%s added=%s pages=%s", "CUTOFF_CATCH_UP" if catch_up else "FIRST_RUN_AUTO_CUTOFF",
+                 cutoff.isoformat(), added,
                  sorted({c["page_folder"] for c in todo}))
     return {"ok": True, "added": added}
+
+
+def cutoff_scan_done() -> None:
+    """Gọi sau 1 lượt quét Drive KHÔNG lỗi: ngày cắt hiện tại đã áp dụng cho đủ mọi Page -> không bù lại nữa."""
+    if db.first_run_completed():
+        db.set_state(CUTOFF_APPLIED_KEY, cutoff_date().isoformat())
 
 
 def cutoff_view(groups: list[dict[str, Any]]) -> dict[str, Any]:
@@ -155,8 +174,7 @@ def unmark_many(ids: list[str]) -> dict[str, Any]:
             refused += 1
             continue
         names.append(row["file_name"])
-        if row["src"] == db.SRC_AUTO_CUTOFF:
-            auto.append(i)
+        auto.append(i)  # mọi clip chủ shop bỏ đánh dấu: không bao giờ tự tick lại (kể cả lượt bù ngày cắt)
         log.info("UNMARK_POSTED page=%s clip=%s src=%s", row["page_folder"], row["file_name"], row["src"])
     if auto:
         db.set_state(CUTOFF_EXCLUDED_KEY, json.dumps(sorted(_cutoff_excluded() | set(auto))))
@@ -169,6 +187,7 @@ def unmark_many(ids: list[str]) -> dict[str, Any]:
 def complete_first_run() -> dict[str, Any]:
     db.set_state("first_run_completed", "true")
     db.set_state("first_run_completed_at", db.now_iso())
+    db.set_state(CUTOFF_APPLIED_KEY, cutoff_date().isoformat())
     log.info("FIRST_RUN_COMPLETED history=%s", db.history_count())
     return {"ok": True}
 

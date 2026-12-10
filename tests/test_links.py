@@ -9,6 +9,7 @@ import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from tests.mp4util import fake_mp4
 from app import config as cfg
 from app import db, links, match_service, rclone_client, shopee
 from app import publisher as pub
@@ -164,7 +165,7 @@ def test_6_paste_sets_block_splits_and_builds_comment():
     assert r2["status"] == "READY" and r2["comment"] == r["comment"] and r2["caption"]["text"] == r["caption"]
 
 
-def test_7_real_post_sends_comment_with_all_sets():
+def test_7_real_post_sends_no_comment():
     """Đăng thật (Meta giả lập): comment gửi lên Meta đúng dòng link chính + Set 1, Set 2, Set 3 đủ tên + link,
     caption dòng đầu là link chính. Không gọi mạng thật."""
     from app import meta_client as meta
@@ -172,11 +173,11 @@ def test_7_real_post_sends_comment_with_all_sets():
     clock = [datetime(2026, 12, 9, 20, 0, tzinfo=db.VN_TZ)]
     pub._now = lambda: clock[0]
     old = {k: getattr(meta, k) for k in ("check_page_token", "reels_start", "reels_upload", "reels_finish",
-                                         "video_status", "post_comment", "first_comment")}
+                                         "video_status", "post_comment", "first_comment", "page_reel_ids", "page_stories")}
     old_copy, old_sleep = rclone_client.copy_file, pub._sleep
 
     def f_copy(src, dest_dir, timeout=120):
-        (Path(dest_dir) / "clip.mp4").write_bytes(b"x" * 4096)
+        (Path(dest_dir) / "clip.mp4").write_bytes(fake_mp4(4096))
 
     def f_finish(page_id, video_id, token, version, description, timeout, ai_label):
         sent["caption"] = description
@@ -191,6 +192,7 @@ def test_7_real_post_sends_comment_with_all_sets():
     meta.reels_upload = lambda *a, **k: None
     meta.reels_finish = f_finish
     meta.video_status = lambda *a, **k: {"post_id": "700", "status": {"video_status": "ready"}}
+    meta.page_reel_ids, meta.page_stories = (lambda *a, **k: []), (lambda *a, **k: [])  # không gọi mạng thật
     meta.post_comment = f_comment
     meta.first_comment = lambda *a, **k: "111_700_c1"
     rclone_client.copy_file = f_copy
@@ -205,14 +207,8 @@ def test_7_real_post_sends_comment_with_all_sets():
         clock[0] = pub._parse(e["job"]["run_at"]) + timedelta(seconds=1)
         pub.publisher.run_due_once()
         job = db.get_job(e["job"]["id"])
-        assert job["status"] == pub.PIN_AUTO_DONE, (job["status"], job["error_message"])
-        assert sent["target"] == "111_700"
-        assert sent["comment"] == r["comment"]
-        assert sent["comment"].split("\n")[0] == f"Link mua giảm 20%: {SHORT}"
-        for x in ("Set 1:", "Áo mẫu trái: " + SHORT, "Áo mẫu phải: https://s.shopee.vn/BBB222", "Set 2:",
-                  "Áo chấm bi: https://s.shopee.vn/CCC333", "Set 3:", "Quần jean ống rộng: https://s.shopee.vn/DDD444"):
-            assert x in sent["comment"], x
-        assert sent["comment"].index("Set 1:") < sent["comment"].index("Set 2:") < sent["comment"].index("Set 3:")
+        assert job["status"] == pub.POSTED, (job["status"], job["error_message"])
+        assert "comment" not in sent and job["comment_status"] == "OFF"   # 10/12/2026: không đăng comment ghim
         assert sent["caption"].split("\n")[-1] == f"Link mua giảm 20%: {SHORT}"   # caption lên FB: link ở cuối
         assert sent["caption"].split("\n")[-2].startswith("#")
     finally:
@@ -263,11 +259,11 @@ def test_8_manual_caption_edit_save_and_post_exact():
     clock = [datetime(2026, 12, 10, 8, 0, tzinfo=db.VN_TZ)]
     pub._now = lambda: clock[0]
     old = {k: getattr(meta, k) for k in ("check_page_token", "reels_start", "reels_upload", "reels_finish",
-                                         "video_status", "post_comment", "first_comment")}
+                                         "video_status", "post_comment", "first_comment", "page_reel_ids", "page_stories")}
     old_copy, old_sleep = rclone_client.copy_file, pub._sleep
 
     def f_copy(src, dest_dir, timeout=120):
-        (Path(dest_dir) / "clip.mp4").write_bytes(b"x" * 4096)
+        (Path(dest_dir) / "clip.mp4").write_bytes(fake_mp4(4096))
 
     def f_finish(page_id, video_id, token, version, description, timeout, ai_label):
         sent["caption"] = description
@@ -278,6 +274,7 @@ def test_8_manual_caption_edit_save_and_post_exact():
     meta.reels_upload = lambda *a, **k: None
     meta.reels_finish = f_finish
     meta.video_status = lambda *a, **k: {"post_id": "701", "status": {"video_status": "ready"}}
+    meta.page_reel_ids, meta.page_stories = (lambda *a, **k: []), (lambda *a, **k: [])  # không gọi mạng thật
     meta.post_comment = lambda *a, **k: "c2"
     meta.first_comment = lambda *a, **k: "111_701_c2"
     rclone_client.copy_file = f_copy
@@ -289,7 +286,7 @@ def test_8_manual_caption_edit_save_and_post_exact():
         clock[0] = pub._parse(e["job"]["run_at"]) + timedelta(seconds=1)
         pub.publisher.run_due_once()
         job = db.get_job(e["job"]["id"])
-        assert job["status"] == pub.PIN_AUTO_DONE, (job["status"], job["error_message"])
+        assert job["status"] == pub.POSTED, (job["status"], job["error_message"])
         assert sent["caption"] == f"{mine}\nLink mua giảm 20%: {SHORT}", sent["caption"]
     finally:
         SETTINGS["dry_run"] = True

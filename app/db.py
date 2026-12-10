@@ -102,6 +102,9 @@ CREATE TABLE IF NOT EXISTS botcake_packs (
     keyword_id    TEXT,
     push_error    TEXT,
     filled_at     TEXT,
+    flow_name     TEXT,
+    keyword_phrases TEXT,
+    push_at       TEXT,
     updated_at    TEXT NOT NULL,
     PRIMARY KEY (page_folder, code)
 );
@@ -135,6 +138,7 @@ CREATE TABLE IF NOT EXISTS post_jobs (
     ai_label_status TEXT,
     pin_status      TEXT,
     cart_status     TEXT,
+    reel_check      TEXT,
     error_code      TEXT,
     error_message   TEXT,
     created_at      TEXT NOT NULL,
@@ -215,10 +219,14 @@ def connect() -> sqlite3.Connection:
                 conn.execute("ALTER TABLE post_links ADD COLUMN manual_caption TEXT NOT NULL DEFAULT ''")
                 conn.commit()
             bcols = {r[1] for r in conn.execute("PRAGMA table_info(botcake_packs)")}
-            for c in ("flow_id", "keyword_id", "push_error", "filled_at"):  # tự đẩy flow + keyword (10/12/2026)
+            for c in ("flow_id", "keyword_id", "push_error", "filled_at",  # tự đẩy flow + keyword (10/12/2026)
+                      "flow_name", "keyword_phrases", "push_at"):
                 if c not in bcols:
                     conn.execute(f"ALTER TABLE botcake_packs ADD COLUMN {c} TEXT")
                     conn.commit()
+            if "reel_check" not in cols:  # kết quả kiểm tra bài vừa đăng là Reel (11/12/2026)
+                conn.execute("ALTER TABLE post_jobs ADD COLUMN reel_check TEXT")
+                conn.commit()
             if "comment_wait_tries" not in cols:  # số lần chờ Reel sẵn sàng nhận comment (#100/33)
                 conn.execute("ALTER TABLE post_jobs ADD COLUMN comment_wait_tries INTEGER NOT NULL DEFAULT 0")
                 conn.commit()
@@ -405,7 +413,7 @@ def upsert_pack_draft(page_folder: str, code: str, clip_id: str, status: str, dr
 
 def set_pack_status(page_folder: str, code: str, status: str, **fields: Any) -> None:
     allowed = {"exported_hash", "file_path", "exported_at", "manual_at", "flow_id", "keyword_id", "push_error",
-               "filled_at"}
+               "filled_at", "flow_name", "keyword_phrases", "push_at"}
     sets, args = ["status=?", "updated_at=?"], [status, now_iso()]
     for k, v in fields.items():
         if k in allowed:
@@ -455,7 +463,7 @@ def record_posted(job: dict[str, Any], post_id: str) -> None:
 # ---------------- PostJob (hàng chờ đăng) + mốc thời gian ----------------
 JOB_FIELDS = {"page_id", "status", "step", "run_at", "attempts", "video_id", "post_id", "comment_id",
               "comment_status", "ai_label_status", "pin_status", "cart_status", "error_code", "error_message",
-              "caption", "comment", "txt_hash", "dry_run", "comment_wait_tries"}
+              "caption", "comment", "txt_hash", "dry_run", "comment_wait_tries", "reel_check"}
 
 
 def insert_job(job: dict[str, Any]) -> None:

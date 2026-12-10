@@ -24,7 +24,7 @@ TEXT_MAX = 640          # tài liệu: text tối đa 640 ký tự khi có nút
 NAME_MAX = 100          # tên flow
 PHRASE_MAX = 100        # mỗi cụm từ khóa
 BUTTON_TITLE = "Mua ngay"
-MORE_NOTE = "Đủ link ở bình luận bài nha chị."
+MORE_NOTE = "Chị nhắn thêm để em gửi nốt link còn lại nha."
 
 
 def _clean(s: str) -> str:
@@ -111,7 +111,7 @@ def _ensure_row(folder: str, code: str) -> dict[str, Any]:
 
 def _fail(folder: str, page: dict[str, Any], code: str, step: str, e: api.BotcakeError) -> dict[str, Any]:
     note = f"{step}: {e.code} - {e.message}"
-    db.set_pack_status(folder, code, bc.PENDING, push_error=note[:500])
+    db.set_pack_status(folder, code, bc.PENDING, push_error=note[:500], push_at=db.now_iso())
     log.warning("BOTCAKE_PUSH_FAIL page=%s page_id=%s code=%s step=%s error_code=%s http=%s",
                 page.get("page_name") or folder, page.get("page_id"), code, step, e.code, e.http_status)
     return {"ok": False, "status": bc.PENDING, "step": step, "error_code": e.code,
@@ -160,8 +160,9 @@ def push(folder: str, code: str) -> dict[str, Any]:
     except api.BotcakeError as e:
         return _fail(folder, page, code, "bật keyword", e)
 
-    db.set_pack_status(folder, code, bc.FILLED, push_error=None, filled_at=db.now_iso(),
-                       exported_hash=row.get("draft_hash") or "")
+    db.set_pack_status(folder, code, bc.FILLED, push_error=None, filled_at=db.now_iso(), push_at=db.now_iso(),
+                       exported_hash=row.get("draft_hash") or "", flow_name=c["name"],
+                       keyword_phrases=", ".join(c["phrases"]))
     log.info("BOTCAKE_PUSH_OK page=%s page_id=%s code=%s flow_id=%s keyword_id=%s phrases=%s",
              page.get("page_name"), pid, code, flow_id, keyword_id, len(c["phrases"]))
     return {"ok": True, "status": bc.FILLED, "flow_id": flow_id, "keyword_id": keyword_id, "phrases": c["phrases"],
@@ -169,16 +170,28 @@ def push(folder: str, code: str) -> dict[str, Any]:
                        f"(từ khóa: {', '.join(c['phrases'])})."}
 
 
+def auto_enabled(page: dict[str, Any]) -> bool:
+    """Tự đẩy Botcake mặc định BẬT (11/12/2026); chỉ tắt khi chủ shop bỏ tick 'Tự đẩy' hoặc tắt Botcake của Page."""
+    return page.get("botcake_enabled", True) is not False and page.get("botcake_auto", True) is not False
+
+
 def auto_after_post(job: dict[str, Any], s: dict[str, Any]) -> None:
-    """Gọi sau khi Reel thật có post_id. Chỉ chạy với Page bật 'Tự đẩy Botcake'. Không bao giờ ném lỗi ra ngoài."""
+    """Gọi ngay sau khi Reel thật có post_id: tạo flow + keyword + bật keyword, không cần bấm tay.
+    Kết quả (thành công / lỗi + mã) luôn ghi vào botcake_packs để Lịch sử hiện ra. Không bao giờ ném lỗi ra ngoài."""
     try:
         post_id = str(job.get("post_id") or "")
         if s.get("dry_run") or job.get("dry_run") or not post_id or post_id.startswith("video:"):
             return
         page = _page(job["page_folder"]) or {}
-        if not page.get("botcake_enabled", True) or not page.get("botcake_auto"):
+        if not auto_enabled(page):
             return
         r = push(job["page_folder"], job["code"])
+        if not r["ok"] and r.get("error_code") in ("BOTCAKE_NO_KEY", "NO_LINK", "PAGE_NOT_FOUND"):
+            _ensure_row(job["page_folder"], job["code"])   # lỗi trước khi gọi API: vẫn ghi lại để Lịch sử báo rõ
+            db.set_pack_status(job["page_folder"], job["code"], bc.PENDING, push_at=db.now_iso(),
+                               push_error=f"{r['error_code']} - {r['message']}"[:500])
+            log.warning("BOTCAKE_PUSH_FAIL page=%s page_id=%s code=%s step=chuẩn bị error_code=%s http=-",
+                        page.get("page_name") or job["page_folder"], page.get("page_id"), job["code"], r["error_code"])
         log.info("BOTCAKE_AUTO job=%s page=%s code=%s ok=%s %s", job.get("id"), page.get("page_name"),
                  job["code"], r["ok"], r.get("error_code") or "")
     except Exception as e:  # Botcake lỗi không được làm hỏng bài đã đăng
@@ -188,5 +201,18 @@ def auto_after_post(job: dict[str, Any], s: dict[str, Any]) -> None:
 def status_for(folder: str, code: str) -> dict[str, Any]:
     row = db.get_pack(folder, code) or {}
     st = row.get("status") or bc.PENDING
-    return {"status": st, "label": bc.STATUS_LABEL.get(st, st), "error": row.get("push_error") or "",
-            "flow_id": row.get("flow_id") or "", "keyword_id": row.get("keyword_id") or ""}
+    err = row.get("push_error") or ""
+    out = {"status": st, "label": bc.STATUS_LABEL.get(st, st), "error": err,
+           "flow_id": row.get("flow_id") or "", "keyword_id": row.get("keyword_id") or "",
+           "flow_name": row.get("flow_name") or "", "phrases": row.get("keyword_phrases") or "",
+           "push_at": row.get("push_at") or ""}
+    # dòng thông báo cho Lịch sử: không bao giờ im lặng
+    if st == bc.FILLED:
+        out["result"], out["text"] = "ok", (f"Đã đẩy Botcake thành công · flow \"{out['flow_name'] or out['flow_id']}\""
+                                            f" · keyword \"{out['phrases'] or out['keyword_id']}\" đang bật")
+    elif err:
+        m = re.search(r"([A-Z][A-Z0-9_]{3,})", err)
+        out["result"], out["text"] = "fail", f"Đẩy Botcake lỗi · mã {m.group(1) if m else '?'} · {err}"
+    else:
+        out["result"], out["text"] = "none", "Chưa đẩy Botcake"
+    return out

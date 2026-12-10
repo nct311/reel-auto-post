@@ -6,6 +6,7 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from tests.mp4util import fake_mp4
 from app import backup
 from app import config as cfg
 from app import db
@@ -78,7 +79,18 @@ def f_finish(page_id, video_id, token, version, description, timeout, ai_label):
 
 def f_status(video_id, token, version, timeout):
     CALLS.append(("status", video_id))
-    return _next("status", {"post_id": f"7{video_id}", "status": {"video_status": "ready"}})  # post_id TRẦN như Meta thật
+    return _next("status", {"post_id": f"7{video_id}", "status": {"video_status": "ready"},  # post_id TRẦN như Meta thật
+                            "permalink_url": f"/reel/{video_id}/", "published": True, "privacy": {"value": "EVERYONE"}})
+
+
+def f_reels(page_id, token, version, timeout, limit=25):
+    CALLS.append(("reels", page_id))
+    return [c[1] for c in CALLS if c[0] == "upload"]
+
+
+def f_stories(page_id, token, version, timeout, limit=10):
+    CALLS.append(("stories", page_id))
+    return []
 
 
 def f_comment(object_id, token, version, message, timeout):
@@ -94,12 +106,13 @@ def f_first(object_id, token, version, timeout):
 def f_copy(src, dest_dir, timeout=120):
     CALLS.append(("copy", src))
     _next("copy", None)
-    (Path(dest_dir) / "clip.mp4").write_bytes(b"x" * 2048)
+    (Path(dest_dir) / "clip.mp4").write_bytes(fake_mp4(2048))
 
 
 meta.check_page_token, meta.reels_start, meta.reels_upload = f_check, f_start, f_upload
 meta.reels_finish, meta.video_status, meta.post_comment = f_finish, f_status, f_comment
 meta.first_comment = f_first
+meta.page_reel_ids, meta.page_stories = f_reels, f_stories
 rclone_client.copy_file = f_copy
 
 NET = lambda: meta.GraphError(meta.TRANSIENT, "META_NETWORK_ERROR", "Mất mạng.")
@@ -169,15 +182,16 @@ def test_real_post_full_flow():
     jid = new_job()
     run()
     j = job(jid)
-    assert j["status"] == pub.PIN_AUTO_DONE, (j["status"], j["error_message"])
-    assert names() == ["check", "copy", "start", "upload", "finish", "status", "comment", "first"]
+    assert j["status"] == pub.POSTED, (j["status"], j["error_message"])
+    # 10/12/2026: KHÔNG đăng comment / kiểm comment đầu nữa - link Set chỉ đi vào Botcake
+    assert names() == ["check", "copy", "start", "upload", "finish", "status", "reels", "stories"]
+    assert j["comment_status"] == "OFF" and not j["comment_id"]
+    assert job(jid)["reel_check"].startswith("REEL_OK https://www.facebook.com/reel/")  # đã xác nhận là Reel
     fin = [c for c in CALLS if c[0] == "finish"][0]
     assert fin[2] == j["caption"] and fin[3] is True  # caption + is_ai_generated
-    cm = [c for c in CALLS if c[0] == "comment"][0]
-    assert cm[2] == COMMENT and cm[1] == j["post_id"]  # comment đủ link, đúng bài
     assert j["post_id"] == "111_791111" and db.history_map()[j["clip_id"]]["post_id"] == j["post_id"]
     assert db.history_map()[j["clip_id"]]["src"] == "POSTED"
-    assert j["ai_label_status"] == "NEEDS_MANUAL_AI_LABEL" and j["pin_status"] == pub.PIN_AUTO_FIRST
+    assert j["ai_label_status"] == "NEEDS_MANUAL_AI_LABEL" and not j["pin_status"]
     assert not j["cart_status"]  # không có bước gắn giỏ: thay bằng dòng "Link mua giảm 20%" (không gọi API gắn sản phẩm)
     assert not any("product" in str(c).lower() for c in CALLS)
     assert not any((pub.TMP_DIR).glob("*/*")), "còn file tạm"
@@ -186,39 +200,13 @@ def test_real_post_full_flow():
     steps = [e["step"] for e in db.job_events(jid)]
     for s in ("DOWNLOADED", "STARTED", "UPLOADED", "FINISH_SENT", "FINISHED", "HISTORY_SAVED", "DONE"):
         assert s in steps, (s, steps)
-    # comment đăng 5-10 giây sau khi có post_id
-    assert any(5 <= x <= 10 for x in SLEEPS), SLEEPS
-    fc = [c for c in CALLS if c[0] == "first"][0]
-    assert fc[1] == j["post_id"] and j["comment_id"] == "c_" + j["post_id"]
     # không còn bước tay nào: không có hàng chờ ghim / gắn giỏ, không có nút ghim
     v = pub.view()
     assert "pin_pending" not in v and "cart_pending" not in v
     assert not pub.job_action(jid, "pinned")["ok"] and not pub.job_action(jid, "cart_done")["ok"]
-    assert job(jid)["status"] == pub.PIN_AUTO_DONE
+    assert job(jid)["status"] == pub.POSTED
     assert pub.job_action(jid, "ai_confirm")["ok"] and job(jid)["ai_label_status"] == "CONFIRMED"
-    assert job(jid)["status"] == pub.PIN_AUTO_DONE
-
-
-def test_comment_not_first_or_unchecked_needs_no_manual_step():
-    reset()
-    a = new_job()
-    SCRIPT["first"] = ["c_someone_else"]  # đã có comment khác đứng trước
-    run()
-    j = job(a)
-    assert j["status"] == pub.POSTED and j["pin_status"] == pub.PIN_AUTO_NOT_FIRST and j["comment_status"] == "OK"
-    assert names().count("comment") == 1  # không đăng lại comment
-    reset()
-    b = new_job()
-    SCRIPT["first"] = [NET(), None, NET()]  # Meta lỗi / chưa liệt kê comment
-    run()
-    j = job(b)
-    assert j["status"] == pub.POSTED and j["pin_status"] == pub.PIN_AUTO_UNCHECKED and not j["error_code"]
-    assert names().count("first") == 3 and names().count("comment") == 1
-    # Không chặn lịch: bài kế tiếp vẫn đăng bình thường
-    advance(minutes=30)
-    c = new_job()
-    run()
-    assert job(c)["status"] == pub.PIN_AUTO_DONE
+    assert job(jid)["status"] == pub.POSTED
 
 
 def test_comment_id_formats_match():
@@ -283,7 +271,7 @@ def test_token_190_stops_only_that_page():
     prob = pub.page_token_problem(PAGES[0]["drive_folder"])
     assert "đổi mật khẩu" in prob and "làm lại bước đổi token" in prob  # báo đúng lý do, không chung chung
     run()
-    assert job(b)["status"] == pub.PIN_AUTO_DONE  # Page khác vẫn đăng
+    assert job(b)["status"] == pub.POSTED  # Page khác vẫn đăng
     assert names().count("start") == 1
 
 
@@ -302,7 +290,7 @@ def test_rate_limit_pauses_page_60_min():
     assert len(CALLS) == n  # im lặng trong lúc tạm dừng
     advance(minutes=10)
     run()
-    assert job(jid)["status"] == pub.PIN_AUTO_DONE
+    assert job(jid)["status"] == pub.POSTED
 
 
 def test_network_lost_right_after_finish_gives_exactly_one_reel():
@@ -315,7 +303,7 @@ def test_network_lost_right_after_finish_gives_exactly_one_reel():
     CLOCK[0] = pub._parse(j["run_at"])
     run()
     j = job(jid)
-    assert j["status"] == pub.PIN_AUTO_DONE
+    assert j["status"] == pub.POSTED
     assert names().count("start") == 1 and names().count("finish") == 1  # không đăng lại
     assert db.history_exists(j["clip_id"])
 
@@ -331,10 +319,9 @@ def test_crash_while_posting_recovers_and_unsure_goes_to_manual_check():
     assert j["status"] == pub.NEEDS_CHECK and "start" not in names() and "finish" not in names()
     assert not pub.job_action(jid, "retry")["ok"]  # không cho Thử lại mù
     assert pub.job_action(jid, "checked_posted")["ok"]
-    assert db.history_exists(j["clip_id"]) and job(jid)["status"] == pub.COMMENT_FAILED
-    assert pub.job_action(jid, "retry_comment")["ok"]
-    run()
-    assert job(jid)["status"] == pub.PIN_AUTO_DONE and names().count("comment") == 1
+    assert db.history_exists(j["clip_id"]) and job(jid)["status"] == pub.POSTED
+    assert not pub.job_action(jid, "retry_comment")["ok"]  # không còn nút Đăng lại comment
+    assert "comment" not in names()
 
 
 def test_crash_before_finish_restarts_safely():
@@ -343,7 +330,7 @@ def test_crash_before_finish_restarts_safely():
     db.update_job(jid, status=pub.POSTING, step="UPLOADED", video_id="vold")
     pub.recover_on_start()
     run()
-    assert job(jid)["status"] == pub.PIN_AUTO_DONE and names().count("finish") == 1
+    assert job(jid)["status"] == pub.POSTED and names().count("finish") == 1
 
 
 def test_finish_rejected_is_retryable():
@@ -357,7 +344,7 @@ def test_finish_rejected_is_retryable():
     SETTINGS["ai_label_param"] = False
     run()
     SETTINGS["ai_label_param"] = True
-    assert job(jid)["status"] == pub.PIN_AUTO_DONE
+    assert job(jid)["status"] == pub.POSTED
     assert [c[3] for c in CALLS if c[0] == "finish"] == [True, False]
 
 
@@ -367,59 +354,11 @@ def test_gap_between_real_posts():
     b = new_job(1)
     run()
     run()
-    assert job(a)["status"] == pub.PIN_AUTO_DONE and job(b)["status"] == pub.RETRY_WAIT
+    assert job(a)["status"] == pub.POSTED and job(b)["status"] == pub.RETRY_WAIT
     assert job(b)["run_at"] == db.get_state("next_real_post_at")
     CLOCK[0] = pub._parse(job(b)["run_at"])
     run()
-    assert job(b)["status"] == pub.PIN_AUTO_DONE
-
-
-def test_comment_transient_retry_does_not_repost_reel():
-    reset()
-    SCRIPT["comment"] = [NET()]
-    jid = new_job()
-    run()
-    assert job(jid)["status"] == pub.RETRY_WAIT and db.history_exists(job(jid)["clip_id"])
-    CLOCK[0] = pub._parse(job(jid)["run_at"])
-    run()
-    assert job(jid)["status"] == pub.PIN_AUTO_DONE
-    assert names().count("start") == 1 and names().count("comment") == 2
-
-
-def test_comment_waits_when_reel_not_ready_100_33():
-    """Lỗi thật 09/12: comment gửi 8 giây sau khi Reel lên -> Meta (#100/33) "Object ... does not exist".
-    Tool phải tự chờ rồi thử lại comment (không đăng lại Reel), không bắt chủ shop bấm tay."""
-    reset()
-    nr = lambda: meta._classify(400, {"error": {"code": 100, "error_subcode": 33, "message":  # noqa: E731
-                                                "Unsupported post request. Object with ID '1_2' does not exist"}})
-    assert meta.object_not_ready(nr()) and not meta.object_not_ready(NET())
-    SCRIPT["comment"] = [nr(), nr()]
-    jid = new_job()
-    run()
-    j = job(jid)
-    assert j["status"] == pub.RETRY_WAIT and j["error_code"] == "COMMENT_NOT_READY" and j["step"] == "HISTORY_SAVED"
-    assert j["comment_wait_tries"] == 1 and db.history_exists(j["clip_id"])
-    assert pub._parse(j["run_at"]) - CLOCK[0] >= timedelta(seconds=29)
-    CLOCK[0] = pub._parse(j["run_at"])
-    run()
-    assert job(jid)["comment_wait_tries"] == 2 and job(jid)["status"] == pub.RETRY_WAIT
-    CLOCK[0] = pub._parse(job(jid)["run_at"])
-    run()
-    assert job(jid)["status"] == pub.PIN_AUTO_DONE and job(jid)["comment_status"] == "OK"
-    assert names().count("start") == 1 and names().count("finish") == 1 and names().count("comment") == 3
-    # hết lượt chờ -> mới báo Đã đăng - comment lỗi
-    reset()
-    SETTINGS["comment_not_ready_delays_sec"] = [30]
-    try:
-        SCRIPT["comment"] = [nr(), nr()]
-        jid = new_job()
-        run()
-        CLOCK[0] = pub._parse(job(jid)["run_at"])
-        run()
-        assert job(jid)["status"] == pub.COMMENT_FAILED and names().count("start") == 1
-        assert pub.job_action(jid, "retry_comment")["ok"] and job(jid)["comment_wait_tries"] == 0
-    finally:
-        SETTINGS.pop("comment_not_ready_delays_sec", None)
+    assert job(b)["status"] == pub.POSTED
 
 
 def test_emergency_stop_and_first_run_lock():
@@ -443,9 +382,9 @@ def test_no_invented_pin_or_browser_automation():
     assert "/video_reels" in src and "upload_phase" in src
 
 
-def test_link_label_last_in_caption_first_in_comment_sent_to_meta():
-    """Bài cũ (dòng 'Link mua giảm 20%' ở ĐẦU caption) -> lúc đăng, caption gửi Meta có dòng đó ở CUỐI (sau hashtag),
-    comment vẫn có dòng đó ĐẦU TIÊN; log ghi rõ chỉ là dòng chữ, không nói đã đổi tên thẻ xem trước của Shopee."""
+def test_link_label_last_in_caption_and_no_comment_sent_to_meta():
+    """Bài cũ (dòng 'Link mua giảm 20%' ở ĐẦU caption) -> lúc đăng, caption gửi Meta có dòng đó ở CUỐI (sau hashtag);
+    bài cũ có sẵn nội dung comment cũng KHÔNG đăng comment; log ghi rõ chỉ là dòng chữ."""
     import logging
     reset()
     jid = new_job()
@@ -462,9 +401,8 @@ def test_link_label_last_in_caption_first_in_comment_sent_to_meta():
     finally:
         applog.removeHandler(h)
     fin = [c for c in CALLS if c[0] == "finish"][0]
-    cm = [c for c in CALLS if c[0] == "comment"][0]
     assert fin[2] == "Cap 7.12.1\n👇 Đủ link ở bình luận\n#a #b\nLink mua giảm 20%: https://s.shopee.vn/AAA111", fin[2]
-    assert cm[2].split("\n")[0] == "Link mua giảm 20%: https://s.shopee.vn/AAA111", cm[2]
+    assert "comment" not in names() and "first" not in names()
     lab = [m for m in seen if m.startswith("LINK_LABEL")]
     assert lab and "thẻ link KHÔNG đổi được tên" in lab[0] and "đã đổi tên" not in " ".join(seen).lower()
 

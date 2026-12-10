@@ -77,9 +77,10 @@ def test_4_posted_block_only_real_posts_with_post_id():
     r = report.posted()
     ids = {x["id"]: x for x in r["rows"]}
     assert set(ids) == {"k1", "k2", "k3", "k8"}
-    assert ids["k1"]["comment"] == "PIN_AUTO_DONE" and ids["k1"]["ai_label"] == "CONFIRMED"
-    assert ids["k2"]["comment"] == "COMMENT_POSTED" and ids["k2"]["post_id"] == "111_122128550799487480"
-    assert ids["k3"]["comment"] == "COMMENT_FAILED" and ids["k2"]["ai_label"] == "UNCONFIRMED"
+    # 10/12/2026: không còn cột comment - mỗi dòng có trạng thái Botcake
+    assert all("comment" not in x and x["botcake"]["result"] in ("ok", "fail", "none") for x in ids.values())
+    assert ids["k1"]["ai_label"] == "CONFIRMED" and ids["k2"]["post_id"] == "111_122128550799487480"
+    assert ids["k2"]["ai_label"] == "UNCONFIRMED"
     assert ids["k1"]["url"] == "https://www.facebook.com/reel/555"
     assert {x["id"] for x in report.posted(page="9.Q")["rows"]} == {"k8"}
     assert report.posted(day="2026-12-09")["rows"] == [] and len(report.posted(day="2026-12-08")["rows"]) == 4

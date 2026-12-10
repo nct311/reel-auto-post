@@ -180,7 +180,7 @@ def test_real_day_with_faults_network_token_429_rclone_hang():
     assert len(posted) == 28, (len(posted), [(j["page_name"], j["code"], j["status"], j["error_code"])
                                              for j in db.list_jobs() if j["status"] not in pub.POSTED_STATES])
     assert len({j["clip_id"] for j in posted}) == 28 and all(hist[j["clip_id"]]["src"] == "POSTED" for j in posted)
-    assert t4.names().count("finish") == 28 and t4.names().count("comment") == 28  # 0 Reel trùng, 0 comment trùng
+    assert t4.names().count("finish") == 28 and "comment" not in t4.names()  # 0 Reel trùng, không đăng comment
     rl = [e for j in db.list_jobs() for e in db.job_events(j["id"]) if "Xét đăng lại lúc" in (e["message"] or "")]
     assert rl, "không thấy tạm dừng do 429"
     assert any(e["message"] and "Thử lại lần" in e["message"] for j in db.list_jobs() for e in db.job_events(j["id"]))
@@ -226,7 +226,7 @@ def test_power_loss_1_while_downloading():
     rep = recovery.startup()
     assert rep["unclean"] and rep["resumed"] == 1 and not d.exists()
     t4.run()
-    assert db.get_job(jid)["status"] == pub.PIN_AUTO_DONE and t4.names().count("finish") == 1
+    assert db.get_job(jid)["status"] == pub.POSTED and t4.names().count("finish") == 1
 
 
 def test_power_loss_2_while_uploading_has_video_id():
@@ -234,7 +234,7 @@ def test_power_loss_2_while_uploading_has_video_id():
     rep = recovery.startup()
     assert rep["resumed"] == 1
     t4.run()
-    assert db.get_job(jid)["status"] == pub.PIN_AUTO_DONE and t4.names().count("finish") == 1  # đúng 1 Reel
+    assert db.get_job(jid)["status"] == pub.POSTED and t4.names().count("finish") == 1  # đúng 1 Reel
 
 
 def test_power_loss_3_after_publish_before_post_id():
@@ -242,8 +242,8 @@ def test_power_loss_3_after_publish_before_post_id():
     t4.SCRIPT["status"] = [{"post_id": "77077", "status": {"video_status": "ready"}}] * 2  # đối chiếu + lấy post_id
     rep = recovery.startup()
     j = db.get_job(jid)
-    assert j["status"] == pub.PIN_AUTO_DONE and j["post_id"] == f"{j['page_id']}_77077", (j["status"], j["post_id"], j["page_id"], j["error_message"])
-    assert "finish" not in t4.names() and "start" not in t4.names() and t4.names().count("comment") == 1
+    assert j["status"] == pub.POSTED and j["post_id"] == f"{j['page_id']}_77077", (j["status"], j["post_id"], j["page_id"], j["error_message"])
+    assert "finish" not in t4.names() and "start" not in t4.names() and "comment" not in t4.names()
     assert rep["resumed"] == 1 and rep["manual"] == 0
     # biến thể không chắc chắn -> Cần kiểm tra tay, vẫn 0 trùng
     jid = _power_loss_job("FINISH_SENT", video_id="v78")
@@ -259,8 +259,8 @@ def test_power_loss_4_comment_pending():
     db.record_posted(db.get_job(jid), "v9_post")
     recovery.startup()
     t4.run()
-    assert db.get_job(jid)["status"] == pub.PIN_AUTO_DONE
-    assert t4.names() == ["comment", "first"]  # chỉ đăng comment, đúng 1 lần, không đăng lại Reel
+    assert db.get_job(jid)["status"] == pub.POSTED
+    assert t4.names() == []  # bài đã lên: chỉ chốt Đã đăng, không đăng comment, không đăng lại Reel
 
 
 def test_power_loss_5_scan_and_queue_kept_and_log():
@@ -381,7 +381,7 @@ def test_history_filters_and_report_problems():
     assert {r["page_folder"] for r in one["rows"]} == {PAGES15[2]["drive_folder"]}
     assert report.history(per_page=5)["pages"] >= 3
     rp = report.daily("2026-12-08")
-    assert rp["posted"] == 14 and rp["comment_first"] == 14 and "pin_pending" not in rp and len(rp["ai_unconfirmed"]) == 14
+    assert rp["posted"] == 14 and "comment_first" not in rp and "pin_pending" not in rp and len(rp["ai_unconfirmed"]) == 14
     assert any(p["status"] == "Bỏ qua - token lỗi" and p["message"] for p in rp["problems"])
 
 

@@ -89,8 +89,8 @@ def test_5_code_12_message_is_clear():
     assert e.code == "META_DEPRECATED_ENDPOINT" and "{page_id}_{post_id}" in e.message
 
 
-def test_6_publisher_retry_on_old_job_uses_full_id():
-    """Bài lỗi thật hôm 08/12 lưu post_id trần -> bấm Thử lại (Đăng lại comment) phải đăng lên ID đầy đủ."""
+def test_6_old_job_stuck_at_comment_step_finishes_without_comment():
+    """10/12/2026 bỏ comment ghim: bài cũ đang dừng ở bước comment (HISTORY_SAVED) -> chốt Đã đăng, KHÔNG gửi comment."""
     from app import config as cfg, db, publisher as pub
     tmp = Path(tempfile.mkdtemp(prefix="rap_cmt_"))
     try:
@@ -109,13 +109,17 @@ def test_6_publisher_retry_on_old_job_uses_full_id():
         SENT.clear()
         delays = []
         pub._sleep = lambda s: delays.append(s)
-        pub._comment_step(job, settings, "EAAtoken")
+        pushed = []
+        old_auto = pub.botcake_push.auto_after_post
+        pub.botcake_push.auto_after_post = lambda jb, s: pushed.append(jb["id"])
+        try:
+            pub.publish(db.get_job("j1"))
+        finally:
+            pub.botcake_push.auto_after_post = old_auto
         j = db.get_job("j1")
-        posts = [r for r in SENT if r["method"] == "POST"]
-        assert posts[0]["url"] == "https://graph.facebook.com/v27.0/1261999110338418_122128550799487480/comments"
-        assert 5 <= delays[0] <= 10                           # comment 5-10 giây sau post_id
-        assert j["status"] == pub.PIN_AUTO_DONE and j["comment_status"] == "OK", j
-        assert "12" not in str(j["error_code"] or "")
+        assert not [r for r in SENT if r["method"] == "POST"]          # không gửi comment
+        assert j["status"] == pub.POSTED and j["comment_status"] == "OFF" and not j["error_code"], j
+        assert pushed == ["j1"]                                         # vẫn đẩy Botcake
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

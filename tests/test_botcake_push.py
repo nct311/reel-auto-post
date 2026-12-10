@@ -69,6 +69,7 @@ SETS = [{"set_no": 1, "links": [{"name": "👉Váy đỏ", "url": MAIN}, {"name"
 def setup():
     db.init_db() if hasattr(db, "init_db") else None
     api._save_keys({PID: KEY})
+    api._save_user_token("bc_user_token_987654321")
 
 
 def test_1_build_content_from_set_links_only():
@@ -152,6 +153,37 @@ def test_5_publisher_and_ui_wired():
     html = Path("app/static/index.html").read_text(encoding="utf-8")
     assert 'id="pmBcAuto"' in html and "data-hbc" in html and "/api/botcake/push" in html
     assert KEY not in json.dumps(bp.status_for(FOLDER, "9.12.2"))
+
+
+def test_6_auto_default_on_and_history_message():
+    """Mặc định tự đẩy (Page chưa chỉnh gì); Lịch sử luôn có dòng Đã đẩy thành công / Đẩy lỗi + mã."""
+    PAGE.pop("botcake_auto", None)
+    assert bp.auto_enabled(PAGE)
+    set_link("9.12.9", SETS); ok_replies(); CALLS.clear()
+    job = {"id": "j2", "page_folder": FOLDER, "code": "9.12.9", "post_id": f"{PID}_9", "dry_run": 0}
+    bp.auto_after_post(job, {"dry_run": False})
+    assert len(CALLS) == 3
+    st = bp.status_for(FOLDER, "9.12.9")
+    assert st["result"] == "ok" and st["text"].startswith("Đã đẩy Botcake thành công"), st
+    assert "Váy Dài Nữ NATTI DESIGNS 9.12.9" in st["text"] and "váy dài nữ natti designs, váy đỏ" in st["text"]
+    assert st["push_at"]
+    # lỗi API -> "Đẩy Botcake lỗi · mã ..."
+    set_link("9.12.10", SETS); ok_replies()
+    REPLY[f"{BASE}/flows"] = (401, {"success": False, "error_code": "user_token_required", "message": "cần user token",
+                                    "llm_hint": "", "retryable": False})
+    bp.auto_after_post({**job, "code": "9.12.10"}, {"dry_run": False})
+    st = bp.status_for(FOLDER, "9.12.10")
+    assert st["result"] == "fail" and st["text"].startswith("Đẩy Botcake lỗi") and "user_token_required" in st["text"], st
+    # Page chưa có key -> vẫn ghi lỗi để Lịch sử báo, không im lặng
+    api._save_keys({})
+    set_link("9.12.11", SETS); CALLS.clear()
+    bp.auto_after_post({**job, "code": "9.12.11"}, {"dry_run": False})
+    st = bp.status_for(FOLDER, "9.12.11")
+    assert not CALLS and st["result"] == "fail" and "mã BOTCAKE_NO_KEY" in st["text"], st
+    api._save_keys({PID: KEY})
+    PAGE["botcake_auto"] = False
+    assert not bp.auto_enabled(PAGE)
+    PAGE["botcake_auto"] = True
 
 
 if __name__ == "__main__":

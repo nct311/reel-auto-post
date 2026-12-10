@@ -7,7 +7,12 @@ https://developers.botcake.io/botcake.yaml (đọc 10/12/2026), không đoán en
   POST /pages/{page_id}/keywords/{keyword_id}/status    set_keyword_status {"active": true}
 
 Không dùng /keywords/create và /keywords/update (tài liệu ghi deprecated).
+  GET  /pages                                          list_pages     (kiểm user token: Page có trong danh sách)
+
 Base: https://botcake.io/api/public_api/v1. Auth: header "access-token" = key Public API của ĐÚNG Page đó.
+create_flow có security [pageToken + userToken] trong tài liệu -> phải gửi THÊM header "user-access-token"
+(token tài khoản Botcake của 1 thành viên Page, chủ shop tự dán ở Cài đặt; thiếu thì Botcake trả user_token_required).
+create_keyword / set_keyword_status / list_keywords chỉ cần key Page.
 Lỗi trả dạng {success:false, message, error_code, ...} -> mã lỗi ghi log là error_code đó.
 Key theo từng Page lưu ở config/botcake_tokens.json (theo page_id), không bao giờ log / trả về giao diện.
 Không mô phỏng trình duyệt, không lưu mật khẩu Botcake.
@@ -17,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -25,6 +31,7 @@ from . import db
 from .logs import log
 
 BASE = "https://botcake.io/api/public_api/v1/pages"
+USER_KEY = "_user_access_token"  # lưu chung file bí mật botcake_tokens.json; load_keys() bỏ qua khóa bắt đầu bằng "_"
 TOKENS_FILE = cfg.CONFIG_DIR / "botcake_tokens.json"
 PAGE_ID_RE = re.compile(r"^\d{5,25}$")
 _STATE_KEY = "botcake_key_status"
@@ -47,8 +54,31 @@ def load_keys() -> dict[str, str]:
     return {str(k): str(v) for k, v in data.items() if not str(k).startswith("_") and v}
 
 
+def _raw() -> dict[str, Any]:
+    if not TOKENS_FILE.exists():
+        return {}
+    try:
+        return json.loads(TOKENS_FILE.read_text(encoding="utf-8")) or {}
+    except ValueError:
+        return {}
+
+
 def _save_keys(keys: dict[str, str]) -> None:
-    cfg.atomic_write_text(TOKENS_FILE, json.dumps(keys, ensure_ascii=False, indent=2))
+    extra = {k: v for k, v in _raw().items() if str(k).startswith("_")}  # giữ user token khi lưu key Page
+    cfg.atomic_write_text(TOKENS_FILE, json.dumps({**keys, **extra}, ensure_ascii=False, indent=2))
+
+
+def user_token() -> str:
+    return str(_raw().get(USER_KEY) or "")
+
+
+def _save_user_token(token: str | None) -> None:
+    data = _raw()
+    if token:
+        data[USER_KEY] = token
+    else:
+        data.pop(USER_KEY, None)
+    cfg.atomic_write_text(TOKENS_FILE, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def key_for(page_id: str) -> str:
@@ -76,14 +106,17 @@ def page_key_info(page_id: str) -> dict[str, Any]:
 
 # ---------------- HTTP ----------------
 def _request(method: str, page_id: str, path: str, token: str, body: dict | None = None,
-             timeout: int = 30, expect: tuple[int, ...] = (200,)) -> dict[str, Any]:
-    if not PAGE_ID_RE.match(str(page_id or "")):
-        raise BotcakeError("BOTCAKE_BAD_PAGE_ID", f"page_id '{page_id}' không hợp lệ.")
-    if not token:
-        raise BotcakeError("BOTCAKE_NO_KEY", "Page chưa có key Botcake Public API.")
+             timeout: int = 30, expect: tuple[int, ...] = (200,), user: str | None = None,
+             url: str | None = None) -> dict[str, Any]:
+    if url is None:
+        if not PAGE_ID_RE.match(str(page_id or "")):
+            raise BotcakeError("BOTCAKE_BAD_PAGE_ID", f"page_id '{page_id}' không hợp lệ.")
+        if not token:
+            raise BotcakeError("BOTCAKE_NO_KEY", "Page chưa có key Botcake Public API.")
     data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(f"{BASE}/{page_id}/{path}", data=data, method=method, headers={
-        "access-token": token, "Accept": "application/json", "User-Agent": "ReelsAutoPoster",
+    req = urllib.request.Request(url or f"{BASE}/{page_id}/{path}", data=data, method=method, headers={
+        **({"access-token": token} if token else {}), **({"user-access-token": user} if user else {}),
+        "Accept": "application/json", "User-Agent": "ReelsAutoPoster",
         **({"Content-Type": "application/json"} if data is not None else {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -114,10 +147,15 @@ def _data(j: dict[str, Any]) -> dict[str, Any]:
 
 
 def create_flow(page_id: str, token: str, name: str, text: str, button_title: str, button_url: str) -> str:
-    """create_flow: 1 block, 1 thẻ text + nút url. Không gửi send_method. Chỉ 201 mới là thành công."""
+    """create_flow: 1 block, 1 thẻ text + nút url. Không gửi send_method. Chỉ 201 mới là thành công.
+    Tài liệu: security pageToken + userToken -> gửi cả key Page và user-access-token."""
+    user = user_token()
+    if not user:
+        raise BotcakeError("user_token_required", "Chưa có Botcake user token - vào Cài đặt › Botcake dán user token "
+                                                  "(tài khoản Botcake là thành viên Page) rồi bấm Đẩy Botcake lại.")
     body = {"name": name, "blocks": [{"cards": [{"type": "text", "text": text, "buttons": [
         {"type": "url", "title": button_title, "url": button_url}]}]}]}
-    j = _request("POST", page_id, "flows", token, body, expect=(201,))
+    j = _request("POST", page_id, "flows", token, body, expect=(201,), user=user)
     fid = _data(j).get("flow_id")
     if fid in (None, ""):
         raise BotcakeError("BOTCAKE_NO_FLOW_ID", "Botcake trả 201 nhưng không có flow_id.", 201, j)
@@ -185,6 +223,55 @@ def save_key(page_id: str, token: str) -> dict[str, Any]:
     keys[pid] = token
     _save_keys(keys)
     return {**r, "message": "Đã lưu key Botcake. " + r["message"]}
+
+
+# ---------------- user token (cho create_flow) ----------------
+def list_pages(user: str) -> list[dict[str, Any]]:
+    """GET /pages (list_pages, security userToken): các Page Botcake mà user này thao tác được."""
+    out, cursor = [], None
+    for _ in range(20):
+        q = "?limit=100" + (f"&cursor={urllib.parse.quote(cursor)}" if cursor else "")
+        j = _request("GET", "", "", "", user=user, url=BASE + q)
+        d = j.get("data")
+        out += [x for x in (d if isinstance(d, list) else []) if isinstance(x, dict)]
+        cursor = (j.get("meta") or {}).get("next_cursor") if isinstance(j.get("meta"), dict) else None
+        if not cursor:
+            break
+    return out
+
+
+def check_user_token(token: str | None = None, page_ids: list[str] | None = None) -> dict[str, Any]:
+    token = (token if token is not None else user_token()).strip()
+    if not token:
+        return {"ok": False, "code": "user_token_required", "message": "Chưa có Botcake user token."}
+    try:
+        pages = list_pages(token)
+    except BotcakeError as e:
+        log.warning("BOTCAKE_USER_TOKEN_FAIL code=%s %s", e.code, e.message)
+        return {"ok": False, "code": e.code, "message": e.message}
+    ids = {str(p.get("page_id")) for p in pages}
+    missing = [pid for pid in (page_ids or []) if pid not in ids]
+    msg = f"User token đúng - thao tác được {len(ids)} Page trên Botcake."
+    if missing:
+        msg += f" Chưa thấy {len(missing)} Page có key Botcake trong danh sách: {', '.join(missing)}."
+    log.info("BOTCAKE_USER_TOKEN_OK pages=%s missing=%s", len(ids), len(missing))
+    return {"ok": True, "code": "BOTCAKE_USER_TOKEN_OK", "message": msg, "pages": len(ids), "missing": missing}
+
+
+def save_user_token(token: str) -> dict[str, Any]:
+    token = (token or "").strip()
+    if not token or len(token) < 8 or any(c.isspace() for c in token):
+        return {"ok": False, "code": "BOTCAKE_BAD_KEY", "message": "User token trống hoặc sai dạng."}
+    r = check_user_token(token, list(load_keys()))
+    if not r["ok"]:
+        return {**r, "message": "Chưa lưu: " + r["message"]}
+    _save_user_token(token)
+    return {**r, "message": "Đã lưu Botcake user token. " + r["message"]}
+
+
+def delete_user_token() -> dict[str, Any]:
+    _save_user_token(None)
+    return {"ok": True, "message": "Đã xóa Botcake user token."}
 
 
 def delete_key(page_id: str) -> dict[str, Any]:

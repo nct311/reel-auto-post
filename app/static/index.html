@@ -232,7 +232,8 @@
   <!-- ===== Quản lý Page ===== -->
   <section id="v-pages">
     <div id="firstRunBanner" class="card hidden" style="border-left:4px solid var(--blue)">
-      <b>Lần chạy đầu tiên:</b> tool đã <b>tự đánh dấu Đã đăng</b> mọi folder ngày/buổi từ ngày cắt trở về trước. Tick nhầm thì bấm <b>Bỏ đánh dấu</b>; folder đã đăng mà chưa có thì tick rồi bấm <b>Đánh dấu đã đăng</b>. Xong bấm <b>Hoàn tất</b>.
+      <b>Lần chạy đầu tiên:</b> tool đã <b>tick sẵn Đã đăng</b> mọi folder ngày/buổi từ ngày cắt trở về trước (mục Clip trên Drive bên dưới); folder sau ngày cắt để Chưa đăng.
+      Chỉ cần bấm <b>Đánh dấu đã đăng</b> rồi <b>Hoàn tất đánh dấu lần đầu</b>. Folder tick nhầm thì bỏ tick (hoặc bấm <b>Bỏ đánh dấu</b>) trước khi Hoàn tất.
       <div class="small muted" style="margin-top:4px">Lịch đăng bị khóa tới khi bấm Hoàn tất. Tiền tố "( đăng )" trong tên clip <b>không</b> được tính là đã đăng.</div>
       <div id="cutoffBox" style="margin-top:10px"></div>
       <div class="row" style="margin-top:8px"><button class="btn-primary" id="btnFirstDone">Hoàn tất đánh dấu lần đầu</button></div>
@@ -342,7 +343,7 @@ Set 2:
         </div>
         <div class="row" style="margin-top:6px">
           <button class="btn-primary" id="lkSave">Lưu link</button>
-          <span class="small muted">Tool tự tách theo dòng Set 1/2/3 (tên trước dấu ":", link Shopee sau dấu ":"). Link đầu tiên của Set 1 là link chính: dòng cuối caption và dòng đầu comment là "Link mua giảm 20%: link chính". Comment liệt kê đủ các Set đúng thứ tự đã dán.</span>
+          <span class="small muted">Tool tự tách theo dòng Set 1/2/3 (tên trước dấu ":", link Shopee sau dấu ":"). Link đầu tiên của Set 1 là link chính: dòng cuối caption là "Link mua giảm 20%: link chính". Không đăng comment ghim - đủ các Set được đẩy vào Botcake, khách nhắn inbox Page thì Botcake trả link.</span>
         </div>
         <div id="lkResult" style="margin-top:8px"></div>
         <div class="scroll" style="margin-top:8px"><table id="tLinks">
@@ -377,7 +378,7 @@ Set 2:
           <input type="date" id="okDay" class="inp" title="Ngày đăng (để trống = mọi ngày)">
         </div>
         <div class="scroll" id="okBody"><table id="tOk">
-          <thead><tr><th>Giờ</th><th>Page</th><th>Mã</th><th>post_id</th><th>Comment · AI</th><th style="width:190px">Reel</th></tr></thead>
+          <thead><tr><th>Giờ</th><th>Page</th><th>Mã</th><th>post_id</th><th>Botcake · AI</th><th style="width:190px">Reel</th></tr></thead>
           <tbody id="okRows"></tbody></table></div>
       </div>
     </div>
@@ -445,6 +446,18 @@ Set 2:
           </div>
         </div>
         <div class="row" style="margin-top:12px"><button class="btn-primary" id="btnSaveSettings">Lưu cài đặt</button></div>
+        <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+          <b>Botcake user token</b>
+        <div class="small muted">Lệnh tạo flow của Botcake (create_flow) bắt buộc gửi kèm user token của 1 tài khoản Botcake là thành viên Page
+          (ngoài key Public API của từng Page). Thiếu token thì Botcake báo <code>user_token_required</code>. Bạn tự dán token, app kiểm bằng danh sách Page của token trước khi lưu, không hiện lại token.</div>
+        <div id="bcUserInfo" class="small" style="margin-top:6px"></div>
+        <div class="row" style="margin-top:6px">
+          <input type="password" id="bcUserTok" autocomplete="off" placeholder="Dán Botcake user access token" style="flex:1;min-width:220px">
+          <button class="btn-secondary" id="bcUserSave">Lưu &amp; kiểm tra</button>
+          <button class="btn-secondary" id="bcUserCheck">Kiểm tra lại</button>
+          <button class="btn-secondary" id="bcUserDel">Xóa</button>
+        </div>
+      </div>
         <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
           <b>Chế độ đăng</b> <span class="small" id="dryState"></span>
           <div class="row" style="margin-top:8px">
@@ -537,6 +550,10 @@ async function loadStatus(){
 // ---- Quản lý Page (Phase 1)
 let pagesData = [], overviewData = null, clipData = {pages:[], counts:{}};
 let selClips = new Set(), openPages = new Set();
+let autoSeeded = new Set(), firstRunFilterSet = false;   // lần chạy đầu: clip đã tick sẵn theo ngày cắt (chỉ tick sẵn 1 lần)
+const firstRunOn = () => clipData && clipData.first_run_completed === false;
+const isCutPosted = c => firstRunOn() && c.posted && c.src === 'AUTO_CUTOFF_7_12';
+const splitIds = v => v ? v.split('|') : [];
 const MB = n => (n/1048576).toFixed(1) + ' MB';
 
 async function loadPages(){
@@ -545,6 +562,13 @@ async function loadPages(){
   // bỏ chọn clip không còn hợp lệ
   const unposted = new Set(cl.pages.flatMap(p => p.folders.flatMap(f => f.clips.filter(c=>!c.posted).map(c=>c.id))));
   selClips = new Set([...selClips].filter(id => unposted.has(id)));
+  if(cl.first_run_completed === false){
+    // tick sẵn mọi clip chưa đăng có ngày <= ngày cắt (trừ clip đã bỏ tick); hiện cả clip Đã đăng để thấy dấu tick
+    cl.pages.forEach(p => p.folders.forEach(f => f.clips.forEach(c => {
+      if(!c.posted && c.before_cutoff && !c.cut_excluded && !autoSeeded.has(c.id)){ selClips.add(c.id); autoSeeded.add(c.id); }
+    })));
+    if(!firstRunFilterSet){ $('#fPosted').checked = true; firstRunFilterSet = true; }
+  }
   renderOverview(); renderPageTable(); renderClipTree(); renderCutoff();
 }
 // Lần chạy đầu: danh sách folder tool tự đánh dấu theo ngày cắt (nguồn AUTO_CUTOFF_7_12), bỏ đánh dấu được.
@@ -658,7 +682,7 @@ function openPageModal(f){
   $('#pmTitle').textContent = 'Cài đặt: ' + p.page_name;
   $('#pmId').value = p.page_id || '';
   const sl = p.slots || [1,2];
-  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = !!p.botcake_auto;
+  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false;
   const ti = p.token_info || {};
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
@@ -689,6 +713,26 @@ $('#pmBcDel').onclick = e => busy(e.target, async () => {
   toast(r.message); await bcKeyRefresh();
 });
 $('#pmCancel').onclick = () => $('#pageModal').style.display = 'none';
+// Botcake user token (create_flow cần thêm header user-access-token) - không bao giờ hiện lại token
+async function bcUserRefresh(msg){
+  let i; try { i = await api('/api/botcake/user-token'); } catch(e){ return; }
+  setHTML($('#bcUserInfo'), (i.has_token ? '<span style="color:var(--green)">✓ Đã có user token</span>' : '<span style="color:var(--red)">✗ Chưa có user token - chưa tạo được flow Botcake</span>')
+    + (msg ? ` · ${esc(msg)}` : ''));
+  $('#bcUserCheck').disabled = $('#bcUserDel').disabled = !i.has_token;
+}
+$('#bcUserSave').onclick = e => busy(e.target, async () => {
+  const token = $('#bcUserTok').value.trim(); if(!token){ toast('Dán Botcake user token.'); return; }
+  try { const r = await api('/api/botcake/user-token', {method:'POST', body: JSON.stringify({token})}); toast(r.message); await bcUserRefresh(r.message); }
+  finally { $('#bcUserTok').value = ''; }
+});
+$('#bcUserCheck').onclick = e => busy(e.target, async () => {
+  const r = await api('/api/botcake/user-token/check', {method:'POST'}); toast((r.ok ? '✓ ' : '✗ ') + r.message); await bcUserRefresh(r.message);
+});
+$('#bcUserDel').onclick = e => busy(e.target, async () => {
+  if(!confirm('Xóa Botcake user token?')) return;
+  const r = await api('/api/botcake/user-token/delete', {method:'POST'}); toast(r.message); await bcUserRefresh();
+});
+bcUserRefresh();
 $('#pmDel').onclick = () => deletePages([pmFolder]);
 $('#pmSave').onclick = e => busy(e.target, async () => {
   const slots = [$('#pmS1').checked && 1, $('#pmS2').checked && 2].filter(Boolean);
@@ -709,7 +753,11 @@ function clipPass(c){
   return true;
 }
 const unpostedIds = clips => clips.filter(c => !c.posted).map(c => c.id);
-function tickState(ids){ if(!ids.length) return 'disabled'; const n = ids.filter(i=>selClips.has(i)).length; return n===ids.length ? 'checked' : ''; }
+function tickState(ids, cut = []){
+  if(!ids.length && !cut.length) return 'disabled';
+  return ids.every(i => selClips.has(i)) ? 'checked' : '';   // clip tự đánh dấu theo ngày cắt luôn tính là đã tick
+}
+const cutIds = clips => clips.filter(isCutPosted).map(c => c.id);
 function renderClipTree(){
   const c = clipData.counts || {};
   $('#cUnposted').textContent = c.unposted || 0; $('#cPosted').textContent = c.posted || 0;
@@ -720,17 +768,18 @@ function renderClipTree(){
   const html = pages.map(p => {
     const folders = p.folders.map(f => ({...f, shown: f.clips.filter(clipPass)})).filter(f => f.shown.length);
     if(!folders.length) return '';
-    const allIds = p.folders.flatMap(f => unpostedIds(f.clips));
+    const allIds = p.folders.flatMap(f => unpostedIds(f.clips)), allCut = p.folders.flatMap(f => cutIds(f.clips));
     const shownN = folders.reduce((a,f)=>a+f.shown.length,0);
     const open = openPages.has(p.page);
     let inner = '';
     if(open) inner = folders.map(f => {
-      const fids = unpostedIds(f.clips);
+      const fids = unpostedIds(f.clips), fcut = cutIds(f.clips);
       return `<div style="margin:6px 0 0 22px;border-left:2px solid var(--line);padding-left:10px">
-        <label><input type="checkbox" class="tk" data-ids="${esc(fids.join('|'))}" ${tickState(fids)}> <b>${esc(f.label)}</b>
+        <label><input type="checkbox" class="tk" data-ids="${esc(fids.join('|'))}" data-cutids="${esc(fcut.join('|'))}" data-name="${esc(p.page_name+' · '+f.label)}" ${tickState(fids, fcut)}> <b>${esc(f.label)}</b>
         <span class="small muted">(${f.clips.length} clip, ${fids.length} chưa đăng)</span></label>
         ${f.shown.map(x => `<div class="row small" style="gap:8px;margin:3px 0 0 22px">
-          <input type="checkbox" class="tk" data-ids="${esc(x.posted?'':x.id)}" ${x.posted?'disabled':selClips.has(x.id)?'checked':''}>
+          ${isCutPosted(x) ? `<input type="checkbox" class="tk" data-ids="" data-cutids="${esc(x.id)}" data-name="${esc(x.name)}" checked>`
+            : `<input type="checkbox" class="tk" data-ids="${esc(x.posted?'':x.id)}" ${x.posted?'disabled':selClips.has(x.id)?'checked':''}>`}
           <span style="min-width:220px">${esc(x.name)}</span><span class="muted">${MB(x.size)}</span>
           ${x.posted ? `<span class="badge b-grey">Đã đăng</span> <span class="muted">${x.post_id ? 'post_id '+esc(x.post_id)+' · '+esc(x.posted_at||'') : (x.src==='AUTO_CUTOFF_7_12' ? 'Tự đánh dấu theo ngày cắt' : 'Đã đăng tay - chưa có post_id')+' · đánh dấu '+esc(x.marked_at||'')}</span>
               ${x.src!=='POSTED' ? `<button class="btn-secondary" style="min-height:26px;padding:0 8px" data-unmark="${esc(x.id)}" data-name="${esc(x.name)}">Bỏ đánh dấu</button>` : ''}`
@@ -740,18 +789,23 @@ function renderClipTree(){
         </div>`).join('')}</div>`;
     }).join('');
     return `<div style="border-bottom:1px solid var(--line);padding:8px 0">
-      <div class="row" style="gap:8px"><input type="checkbox" class="tk" data-ids="${esc(allIds.join('|'))}" ${tickState(allIds)}>
+      <div class="row" style="gap:8px"><input type="checkbox" class="tk" data-ids="${esc(allIds.join('|'))}" data-cutids="${esc(allCut.join('|'))}" data-name="${esc(p.page_name)}" ${tickState(allIds, allCut)}>
         <a href="#" data-open="${esc(p.page)}" style="font-weight:700;color:var(--h);text-decoration:none">${open?'▾':'▸'} ${esc(p.page_name)}</a>
         <span class="small muted">${shownN} clip theo bộ lọc · ${allIds.length} chưa đăng</span></div>${inner}</div>`;
   }).join('');
   $('#clipTree').innerHTML = html || '<span class="muted">Không có clip nào theo bộ lọc (hoặc chưa quét Drive xong).</span>';
   $('#clipTree').classList.toggle('muted', !html);
-  $('#selCount').textContent = selClips.size ? `· Đang chọn ${selClips.size} clip` : '';
+  const preN = firstRunOn() ? clipData.pages.reduce((a,p) => a + p.folders.reduce((b,f) => b + cutIds(f.clips).length, 0), 0) : 0;
+  $('#selCount').textContent = (selClips.size ? `· Đang chọn ${selClips.size} clip` : '') + (preN ? ` · Đã tick sẵn ${preN} clip đến ngày cắt ${clipData.cutoff.label}` : '');
   document.querySelectorAll('[data-open]').forEach(a => a.onclick = ev => { ev.preventDefault();
     openPages.has(a.dataset.open) ? openPages.delete(a.dataset.open) : openPages.add(a.dataset.open); renderClipTree(); });
   document.querySelectorAll('.tk').forEach(x => x.onchange = () => {
-    const ids = x.dataset.ids ? x.dataset.ids.split('|') : [];
-    ids.forEach(id => x.checked ? selClips.add(id) : selClips.delete(id)); renderClipTree();
+    const ids = splitIds(x.dataset.ids), cut = splitIds(x.dataset.cutids);
+    ids.forEach(id => x.checked ? selClips.add(id) : selClips.delete(id));
+    if(x.checked || !cut.length){ renderClipTree(); return; }
+    // bỏ tick folder đã tick sẵn theo ngày cắt = bỏ đánh dấu Đã đăng (tool không tự tick lại)
+    if(!confirm(`Bỏ tick ${x.dataset.name} (${cut.length} clip đã tick sẵn Đã đăng)?\nCác clip này về Chưa đăng và tool không tự tick lại.`)){ renderClipTree(); return; }
+    api('/api/posted/unmark', {method:'POST', body: JSON.stringify({ids: cut})}).then(r => { toast(r.message); loadPages(); }).catch(e => { toast(e.message); renderClipTree(); });
   });
   document.querySelectorAll('[data-unmark]').forEach(b => b.onclick = () => {
     if(!confirm(`Bỏ đánh dấu Đã đăng cho clip ${b.dataset.name}?\n(Chỉ bỏ được đánh dấu tay / tự động, không bỏ được bài app đã đăng thật.)`)) return;
@@ -763,7 +817,12 @@ let deb; ['#fDay','#fSearch'].forEach(s => $(s).oninput = () => { clearTimeout(d
 $('#fAll').onclick = () => { $('#fUnposted').checked = $('#fPosted').checked = true; renderClipTree(); };
 
 $('#btnMark').onclick = e => {
-  if(!selClips.size){ toast('Tick folder Page / folder ngày-buổi / clip cần đánh dấu.'); return; }
+  if(!selClips.size){
+    const pre = firstRunOn() ? (clipData.cutoff.total || 0) : 0;
+    toast(pre ? `${pre} clip đến ngày cắt ${clipData.cutoff.label} đã được đánh dấu Đã đăng sẵn. Bấm Hoàn tất đánh dấu lần đầu.`
+              : 'Tick folder Page / folder ngày-buổi / clip cần đánh dấu.');
+    return;
+  }
   const firstRun = !overviewData.first_run_completed;
   const groups = {};
   clipData.pages.forEach(p => p.folders.forEach(f => f.clips.forEach(c => { if(selClips.has(c.id)){ const k = `${p.page_name} · ${f.label}`; groups[k] = (groups[k]||0)+1; } })));
@@ -778,7 +837,12 @@ $('#btnMark').onclick = e => {
     selClips = new Set(); toast(r.message); loadPages();
   });
 };
-$('#btnFirstDone').onclick = e => {
+$('#btnFirstDone').onclick = async e => {
+  if(selClips.size){ toast(`Còn ${selClips.size} clip đã tick nhưng chưa lưu - bấm Đánh dấu đã đăng trước, rồi mới Hoàn tất.`); return; }
+  // chưa quét Drive xong = tool chưa kịp tick sẵn folder đến ngày cắt -> không cho Hoàn tất (server cũng chặn)
+  try { const sc = await api('/api/scan/status');
+    if(sc.running || sc.ok == null){ toast('Đang quét Drive - tool đang tick sẵn các folder đến ngày cắt. Chờ quét xong rồi mới Hoàn tất.'); return; }
+  } catch(_){}
   const n = overviewData.clips_posted;
   if(!confirm(`Hoàn tất đánh dấu lần đầu?\n\nHiện có ${n} clip Đã đăng. Sau khi Hoàn tất, banner tắt, lịch đăng được mở khóa và wizard này không hiện lại (vẫn đánh dấu tay được bằng nút thường).`)) return;
   busy(e.target, async () => { await api('/api/first-run/complete', {method:'POST'}); toast('Đã hoàn tất đánh dấu lần đầu'); loadPages(); loadStatus(); });
@@ -883,7 +947,7 @@ $('#btnSaveSettings').onclick = e => busy(e.target, async () => {
 const JB = {QUEUED:'b-blue', POSTING:'b-blue', RETRY_WAIT:'b-yellow', PIN_AUTO_DONE:'b-green', PIN_PENDING:'b-green', POSTED:'b-green',
   COMMENT_FAILED:'b-red', FAILED:'b-red', NEEDS_CHECK:'b-red', HELD:'b-yellow', SKIPPED:'b-grey', SIMULATED:'b-grey', CANCELLED:'b-grey'};
 const ACT = {
-  cancel:['Hủy', 'Hủy bài này?'], retry:['Thử lại', null], retry_comment:['Đăng lại comment', null],
+  cancel:['Hủy', 'Hủy bài này?'], retry:['Thử lại', null],
   ai_confirm:['Xác nhận nhãn AI', 'Anh/chị đã mở Reel và THẤY nhãn AI (Thông tin AI) hiện trên bài?'],
   checked_posted:['Đã có trên Page', 'Đã mở Page và THẤY Reel này đã lên? App sẽ ghi Lịch sử, không đăng lại.'],
   checked_not_posted:['Chưa có - đăng lại', 'Đã mở Page và KHÔNG thấy Reel này? App sẽ đăng lại từ đầu.'],
@@ -897,11 +961,12 @@ function jobActions(j){
   return a.map(k => `<button class="btn-secondary" data-ja="${k}" data-jid="${j.id}">${ACT[k][0]}</button>`).join(' ');
 }
 const POSTED_ST = ['PIN_AUTO_DONE','PIN_PENDING','POSTED','COMMENT_FAILED'];
-// Vị trí comment link do tool tự kiểm qua Graph API (không có bước ghim tay).
-function firstText(j){
-  if(j.comment_status!=='OK') return 'Comment ✗';
-  return {AUTO_FIRST:'Comment link đứng đầu ✓', AUTO_NOT_FIRST:'Comment ✓ (không đứng đầu)',
-          AUTO_UNCHECKED:'Comment ✓ (chưa kiểm được vị trí)'}[j.pin_status] || 'Comment ✓';
+// Không còn comment ghim: bài đã đăng chỉ có 2 trạng thái - Đã đăng và Botcake (đã đẩy / lỗi + mã / chưa đẩy).
+function bcText(b){ return b ? b.text : 'Chưa đẩy Botcake'; }
+function bcLine(j){
+  if(!POSTED_ST.includes(j.status)) return '';
+  const b = j.botcake || {result:'none', text:'Chưa đẩy Botcake'};
+  return `<div class="small" style="color:var(${b.result==='ok'?'--green':b.result==='fail'?'--red':'--sub'})">${esc(b.text)}</div>`;
 }
 const openJobs = new Set();
 let jobTimer = null;
@@ -921,7 +986,7 @@ async function loadJobs(){
   $('#jobInfo').textContent = `(${live.length} bài` + (v.next_real_post_at ? ` · Reel thật kế tiếp không trước ${v.next_real_post_at.slice(11,16)})` : ')');
   setHTML($('#jobRows'), live.length ? live.map(j => {
     const ev = j.events.map(e => `<div><span class="muted">${esc(e.at.slice(11))}</span> ${esc(e.message||e.status)}</div>`).join('');
-    const extra = POSTED_ST.includes(j.status) ? `<div>${firstText(j)} · ${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>` : '';
+    const extra = POSTED_ST.includes(j.status) ? `<div>${esc(bcText(j.botcake))} · ${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>` : '';
     const err = j.error_message ? `<div style="color:var(--red)">${esc(j.error_message)}</div>` : '';
     return `<tr class="jr${openJobs.has(j.id)?' open':''}" data-jt="${j.id}"><td class="small nw">${['QUEUED','RETRY_WAIT'].includes(j.status)?esc(j.run_at.slice(11,16)):esc(j.updated_at.slice(11,16))}</td>
       <td>${esc(j.page_name)}</td><td>${esc(j.code)}</td>
@@ -1038,6 +1103,14 @@ async function loadReport(){
     toast(res.message || 'Đã thử lại'); histStamp = null; refreshHistory(true); loadJobs();
   }));
 }
+// Kết quả kiểm tra sau khi đăng: đúng là Reel (permalink /reel/ + có trong tab Reels) hay không, có bị chia sẻ sang Tin không
+function reelLine(j){
+  const r = j.reel_check || ''; if(!r) return '';
+  const m = r.match(/https?:\/\/\S+/), ok = r.startsWith('REEL_OK');
+  const story = r.includes('chia sẻ sang Tin');
+  return `<div class="small" style="color:var(${ok?'--green':'--red'})">${ok?'✓ Đúng là Reel, có trong tab Reels':'⚠ '+esc(r.split(' · ')[0])}${m?` · <a href="${esc(m[0])}" target="_blank">mở Reel</a>`:''}</div>`
+    + (story ? `<div class="small" style="color:var(--red)">⚠ Facebook tự chia sẻ Reel sang Tin (app không đăng Tin) - tắt chia sẻ Reels lên Tin trong cài đặt Page</div>` : '');
+}
 async function loadHistory(){
   const q = new URLSearchParams({day_from:$('#hFrom').value, day_to:$('#hTo').value, page:$('#hPage').value, status:$('#hStatus').value,
     posted:$('#hPosted').checked?1:0, unposted:$('#hUnposted').checked?1:0, page_no:hPageNo});
@@ -1048,13 +1121,13 @@ async function loadHistory(){
   $('#hPrev').disabled = hPageNo <= 1; $('#hNext').disabled = hPageNo >= hPages;
   // Mỗi dòng: giờ, Page, mã, trạng thái (+ lỗi 1 dòng), post_id, nút. Bấm dòng mở chi tiết.
   patchRows($('#histRows'), h.rows, j => j.id, j => `<td class="small nw">${esc(j.run_at.slice(5,16))}</td><td>${esc(j.page_name)}</td><td>${esc(j.code)}</td>
-    <td><span class="badge ${JB[j.status]||'b-grey'}">${esc(j.label)}</span>${j.error_message?`<div class="err1">${esc(j.error_message)}</div>`:''}
-      <div class="det">${j.error_message?`<div style="color:var(--red)">${esc(j.error_message)}</div>`:''}${j.guide?`<div style="color:var(--green)">→ ${esc(j.guide)}</div>`:''}${j.error_code?`<div class="muted">Mã: ${esc(j.error_code)}</div>`:''}${POSTED_ST.includes(j.status)?`<div>${firstText(j)} · ${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>`:''}${j.botcake?`<div>Botcake: ${esc(j.botcake.label)}${j.botcake.keyword_id?` · keyword ${esc(j.botcake.keyword_id)}`:''}${j.botcake.error?` <span style="color:var(--red)">· ${esc(j.botcake.error)}</span>`:''}</div>`:''}<div class="muted">Clip: ${esc(j.clip_name||'')} · giờ ${esc(j.run_at)}</div></div></td>
+    <td><span class="badge ${JB[j.status]||'b-grey'}">${esc(j.label)}</span>${j.error_message&&!POSTED_ST.includes(j.status)?`<div class="err1">${esc(j.error_message)}</div>`:''}${reelLine(j)}${bcLine(j)}
+      <div class="det">${j.error_message?`<div style="color:var(--red)">${esc(j.error_message)}</div>`:''}${j.guide?`<div style="color:var(--green)">→ ${esc(j.guide)}</div>`:''}${j.error_code?`<div class="muted">Mã: ${esc(j.error_code)}</div>`:''}${POSTED_ST.includes(j.status)?`<div>${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>`:''}${j.botcake?`<div>Botcake: ${esc(j.botcake.text)}${j.botcake.flow_id?` · flow_id ${esc(j.botcake.flow_id)}`:''}${j.botcake.keyword_id?` · keyword_id ${esc(j.botcake.keyword_id)}`:''}${j.botcake.push_at?` · lúc ${esc(j.botcake.push_at)}`:''}</div>`:''}<div class="muted">Clip: ${esc(j.clip_name||'')} · giờ ${esc(j.run_at)}</div></div></td>
     <td class="small" style="word-break:break-all">${esc(j.post_id||'-')}</td>
     <td class="nw">${j.botcake&&j.botcake.status!=='BOTCAKE_FILLED'?`<button class="btn-secondary" data-hbc="${esc(j.id)}" data-f="${esc(j.page_folder)}" data-c="${esc(j.code)}">Đẩy Botcake</button> `:''}${REPOST_ST.includes(j.status)?`<button class="btn-secondary" data-hre="${esc(j.id)}">Đăng lại</button> `:''}${DEL_BLOCK.includes(j.status)?'':`<button class="btn-secondary" data-hdel="${esc(j.id)}">Xóa</button>`}</td>`,
     '<tr><td colspan="6" class="muted">Không có bài nào khớp bộ lọc.</td></tr>');
 }
-const REPOST_ST = ['CANCELLED','FAILED','COMMENT_FAILED'], DEL_BLOCK = ['QUEUED','POSTING','RETRY_WAIT'];
+const REPOST_ST = ['CANCELLED','FAILED'], DEL_BLOCK = ['QUEUED','POSTING','RETRY_WAIT'];
 const histReload = () => { histStamp = null; return refreshHistory(true); };
 // 1 bộ lắng nghe cho cả bảng (dòng được vá lại không làm mất nút)
 $('#histRows').addEventListener('click', e => {
@@ -1106,17 +1179,17 @@ document.addEventListener('visibilitychange', () => { if(!document.hidden) refre
 
 
 // ---- Bài đăng thành công: chỉ bài đã đăng thật có post_id
-const CMT = {PIN_AUTO_DONE:['b-green','PIN_AUTO_DONE'], COMMENT_POSTED:['b-blue','COMMENT_POSTED'], NO_COMMENT:['b-grey','Không có comment'], COMMENT_FAILED:['b-red','COMMENT_FAILED']};
 async function loadPosted(){
   await fillPageSelects();
   const q = new URLSearchParams({page: $('#okPage').value, day: $('#okDay').value});
   const r = await api('/api/posted?' + q);
   setHTML($('#okCount'), `(${r.total})`);
   patchRows($('#okRows'), r.rows, x => x.id, x => {
-    const [cc, cl] = CMT[x.comment] || ['b-grey', x.comment];
+    const b = x.botcake || {result:'none', text:'Chưa đẩy Botcake'};
+    const cc = {ok:'b-green', fail:'b-red'}[b.result] || 'b-grey', cl = {ok:'Đã đẩy Botcake', fail:'Botcake lỗi'}[b.result] || 'Chưa đẩy Botcake';
     return `<td class="small nw">${esc(x.at.slice(5,16))}</td><td>${esc(x.page_name)}</td><td>${esc(x.code)}</td>
       <td class="small" style="word-break:break-all">${esc(x.post_id)}</td>
-      <td class="small nw"><span class="badge ${cc}">${esc(cl)}</span> ${x.ai_label==='CONFIRMED'?'AI ✓':'<span class="muted" title="Nhãn AI chưa xác nhận">AI ?</span>'}</td>
+      <td class="small nw"><span class="badge ${cc}" title="${esc(b.text)}">${esc(cl)}</span> ${x.ai_label==='CONFIRMED'?'AI ✓':'<span class="muted" title="Nhãn AI chưa xác nhận">AI ?</span>'}</td>
       <td class="nw"><a class="btn-primary" href="${esc(x.url)}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:6px">Mở Reel</a>
         <button class="btn-secondary" data-copy="${esc(x.url)}">Sao chép link</button></td>`;
   }, '<tr><td colspan="6" class="muted">Chưa có bài đăng thành công khớp bộ lọc.</td></tr>');
@@ -1199,8 +1272,7 @@ function lkPreview(r){
   return lkSets(r) + `<div class="small" style="margin-top:6px"><b>Tên sản phẩm chính (cho caption):</b> ${r.product_name ? esc(r.product_name) : '<i>chưa lấy được - caption dùng tên chung</i>'}`
     + `${r.name_note ? ` <span class="muted">(${esc(r.name_note)})</span>` : ''}</div>`
     + (r.caption ? `<div style="margin-top:6px"><b>Caption</b> ${r.caption_manual ? '<span class="badge b-yellow">sửa tay</span> ' : ''}<span class="small muted">${r.caption_len} ký tự (${r.caption_manual ? 'tối đa 150' : 'dưới 150'}, không tính dòng link) · ${(r.hashtags||[]).length} hashtag</span>${pre(r.caption)}</div>` : '')
-    + (r.caption_note ? `<div class="small" style="color:var(--sub)">⚠ ${esc(r.caption_note)}</div>` : '')
-    + (r.comment ? `<div style="margin-top:6px"><b>Comment link</b>${pre(r.comment)}</div>` : '');
+    + (r.caption_note ? `<div class="small" style="color:var(--sub)">⚠ ${esc(r.caption_note)}</div>` : '');
 }
 function renderLinks(){
   if(!lkData) return;
