@@ -17,6 +17,8 @@ PID, VID = "1261999110338418", "29381533341499741"
 S = {"graph_version": "v27.0", "command_timeout_sec": 5}
 STATE = {}
 PUB = [True, "EVERYONE"]
+SLEEPS = []
+pub._sleep = lambda sec: SLEEPS.append(sec)  # không chờ thật
 
 
 def make_job():
@@ -60,6 +62,29 @@ def test_3_not_in_reels_tab_is_flagged():
     job = db.get_job("jr1")
     pub._verify_reel(job, S, "tok", None)
     assert db.get_job("jr1")["reel_check"].startswith("REEL_NOT_VERIFIED")
+
+
+def test_3b_processing_is_rechecked_not_false_alarm():
+    """Lỗi thật 11/12 (bài 11.12.1): kiểm ngay lúc video còn processing, chưa có trong danh sách Reels ->
+    báo nhầm. Phải chờ rồi kiểm lại tới khi Reel xuất hiện."""
+    calls = {"n": 0}
+
+    def status(vid, tok, ver, to):
+        calls["n"] += 1
+        return {"permalink_url": f"/reel/{VID}/", "published": True, "privacy": {"value": "EVERYONE"},
+                "status": {"video_status": "processing" if calls["n"] < 3 else "ready"}}
+    meta.video_status = status
+    meta.page_reel_ids = lambda pid, tok, ver, to, limit=25: [VID] if calls["n"] >= 3 else []
+    meta.page_stories = lambda pid, tok, ver, to, limit=10: []
+    SLEEPS.clear()
+    pub._verify_reel(db.get_job("jr1"), S, "tok", None)
+    assert db.get_job("jr1")["reel_check"].startswith("REEL_OK"), db.get_job("jr1")["reel_check"]
+    assert len(SLEEPS) == 2 and calls["n"] == 3
+    SLEEPS.clear()                                          # không bao giờ xuất hiện -> chỉ chờ hữu hạn rồi báo
+    meta.page_reel_ids = lambda pid, tok, ver, to, limit=25: []
+    calls["n"] = -100
+    pub._verify_reel(db.get_job("jr1"), {**S, "reel_verify_tries": 4}, "tok", None)
+    assert db.get_job("jr1")["reel_check"].startswith("REEL_NOT_VERIFIED") and len(SLEEPS) == 3
 
 
 def test_4_auto_story_by_facebook_is_reported():

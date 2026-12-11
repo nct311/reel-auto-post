@@ -499,17 +499,22 @@ def _verify_reel(job: dict[str, Any], s: dict[str, Any], token: str, info: dict[
     if not vid or not pid:
         return
     try:
-        if not info or not info.get("permalink_url"):
-            info = meta.video_status(vid, token, version, timeout)
-        if not info or "privacy" not in info:
-            info = meta.video_status(vid, token, version, timeout)
-        permalink = str((info or {}).get("permalink_url") or "")
-        in_reels = vid in meta.page_reel_ids(pid, token, version, timeout)
-        privacy = str(((info or {}).get("privacy") or {}).get("value") or "")
-        published = (info or {}).get("published") is True
-        vstatus = str(((info or {}).get("status") or {}).get("video_status") or "")
-        public = privacy == "EVERYONE" and published
-        is_reel = "/reel/" in permalink and in_reels and public and vstatus != "error"
+        # Reel vừa lên thường còn "processing" vài chục giây, chưa có trong danh sách Reels -> chờ rồi kiểm lại,
+        # tránh báo nhầm "không có trong tab Reels" (lỗi thật 11/12: bài 11.12.1 kiểm quá sớm).
+        tries = max(1, int(s.get("reel_verify_tries", 8)))
+        for i in range(tries):
+            if i or not info or not info.get("permalink_url") or "privacy" not in info:
+                info = meta.video_status(vid, token, version, timeout)
+            permalink = str((info or {}).get("permalink_url") or "")
+            in_reels = vid in meta.page_reel_ids(pid, token, version, timeout)
+            privacy = str(((info or {}).get("privacy") or {}).get("value") or "")
+            published = (info or {}).get("published") is True
+            vstatus = str(((info or {}).get("status") or {}).get("video_status") or "")
+            public = privacy == "EVERYONE" and published
+            is_reel = "/reel/" in permalink and in_reels and public and vstatus != "error"
+            if is_reel or vstatus == "error" or i == tries - 1:
+                break
+            _sleep(float(s.get("reel_verify_sec", 15)))
         story_note = ""
         try:
             now = time.time()

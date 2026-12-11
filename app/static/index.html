@@ -300,6 +300,14 @@
         <button class="btn-secondary" id="pmBcSave">Lưu &amp; kiểm tra</button>
       </div>
       <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBcCheck">Kiểm tra lại key</button><button class="btn-secondary" id="pmBcDel">Xóa key</button></div>
+      <label class="f" style="margin-top:10px">User token Botcake của tài khoản là thành viên Page này</label>
+      <div class="muted small">Botcake bắt buộc token này để tạo flow (thiếu thì báo <code>user_token_required</code>). Mỗi Page 1 token riêng, app kiểm đúng là thành viên Page rồi mới lưu, không hiện lại token.</div>
+      <div id="pmBuInfo" class="small"></div>
+      <div class="row" style="margin-top:4px">
+        <input type="password" id="pmBuTok" autocomplete="off" placeholder="Dán User token Botcake (user access token)" style="flex:1;min-width:220px">
+        <button class="btn-secondary" id="pmBuSave">Lưu &amp; kiểm tra</button>
+      </div>
+      <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBuCheck">Kiểm tra lại token</button><button class="btn-secondary" id="pmBuDel">Xóa token</button></div>
       <label style="display:block;margin-top:8px"><input type="checkbox" id="pmBcAuto"> Tự đẩy lên Botcake sau khi đăng (tạo flow + keyword và bật)</label>
       <div class="row" style="margin-top:14px;justify-content:flex-end">
         <button class="btn-danger" id="pmDel" style="margin-right:auto">Xóa Page khỏi app</button>
@@ -446,18 +454,6 @@ Set 2:
           </div>
         </div>
         <div class="row" style="margin-top:12px"><button class="btn-primary" id="btnSaveSettings">Lưu cài đặt</button></div>
-        <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
-          <b>Botcake user token</b>
-        <div class="small muted">Lệnh tạo flow của Botcake (create_flow) bắt buộc gửi kèm user token của 1 tài khoản Botcake là thành viên Page
-          (ngoài key Public API của từng Page). Thiếu token thì Botcake báo <code>user_token_required</code>. Bạn tự dán token, app kiểm bằng danh sách Page của token trước khi lưu, không hiện lại token.</div>
-        <div id="bcUserInfo" class="small" style="margin-top:6px"></div>
-        <div class="row" style="margin-top:6px">
-          <input type="password" id="bcUserTok" autocomplete="off" placeholder="Dán Botcake user access token" style="flex:1;min-width:220px">
-          <button class="btn-secondary" id="bcUserSave">Lưu &amp; kiểm tra</button>
-          <button class="btn-secondary" id="bcUserCheck">Kiểm tra lại</button>
-          <button class="btn-secondary" id="bcUserDel">Xóa</button>
-        </div>
-      </div>
         <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
           <b>Chế độ đăng</b> <span class="small" id="dryState"></span>
           <div class="row" style="margin-top:8px">
@@ -687,7 +683,7 @@ function openPageModal(f){
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
   renderBcKey(p);
-  $('#pmBcKey').value = '';
+  $('#pmBcKey').value = ''; $('#pmBuTok').value = '';
   $('#pageModal').style.display = 'flex';
 }
 function renderBcKey(p){
@@ -696,7 +692,26 @@ function renderBcKey(p){
     : `<span class="badge ${k.ok ? 'b-green' : (k.ok === false ? 'b-red' : 'b-grey')}">${k.ok ? 'Key đúng Page' : (k.ok === false ? 'Key lỗi' : 'Đã có key')}</span> `
       + `<span class="muted">${esc(k.message || '')}${k.checked_at ? ' · kiểm lúc ' + esc(k.checked_at.slice(5,16)) : ''}</span>`;
   $('#pmBcCheck').disabled = $('#pmBcDel').disabled = !k.has_key;
+  const u = k.user || {};
+  $('#pmBuInfo').innerHTML = !u.has_token ? '<span class="badge b-red">Chưa có User token</span> <span class="muted">Chưa tạo được flow Botcake cho Page này.</span>'
+    : `<span class="badge ${u.ok ? 'b-green' : (u.ok === false ? 'b-red' : 'b-grey')}">${u.ok ? 'Token đúng thành viên Page' : (u.ok === false ? 'Token lỗi' : 'Đã có token')}</span> `
+      + `<span class="muted">${esc(u.message || '')}${u.checked_at ? ' · kiểm lúc ' + esc(u.checked_at.slice(5,16)) : ''}</span>`;
+  $('#pmBuCheck').disabled = $('#pmBuDel').disabled = !u.has_token;
 }
+$('#pmBuSave').onclick = e => busy(e.target, async () => {
+  const token = $('#pmBuTok').value.trim(); if(!token){ toast('Dán User token Botcake của Page này.'); return; }
+  try { const r = await api('/api/botcake/user-token', {method:'POST', body: JSON.stringify({page_folder: pmFolder, token})}); toast(r.message); }
+  finally { $('#pmBuTok').value = ''; await bcKeyRefresh(); }
+});
+$('#pmBuCheck').onclick = e => busy(e.target, async () => {
+  const r = await api('/api/botcake/user-token/check', {method:'POST', body: JSON.stringify({page_folder: pmFolder})});
+  toast((r.ok ? '✓ ' : '✗ ') + r.message); await bcKeyRefresh();
+});
+$('#pmBuDel').onclick = e => busy(e.target, async () => {
+  if(!confirm('Xóa User token Botcake của Page này?')) return;
+  const r = await api('/api/botcake/user-token/delete', {method:'POST', body: JSON.stringify({page_folder: pmFolder})});
+  toast(r.message); await bcKeyRefresh();
+});
 async function bcKeyRefresh(){ await loadPages(); const p = pagesData.find(x => x.drive_folder === pmFolder); if(p) renderBcKey(p); }
 $('#pmBcSave').onclick = e => busy(e.target, async () => {
   const token = $('#pmBcKey').value.trim(); if(!token){ toast('Dán key Botcake của Page này.'); return; }
@@ -713,26 +728,6 @@ $('#pmBcDel').onclick = e => busy(e.target, async () => {
   toast(r.message); await bcKeyRefresh();
 });
 $('#pmCancel').onclick = () => $('#pageModal').style.display = 'none';
-// Botcake user token (create_flow cần thêm header user-access-token) - không bao giờ hiện lại token
-async function bcUserRefresh(msg){
-  let i; try { i = await api('/api/botcake/user-token'); } catch(e){ return; }
-  setHTML($('#bcUserInfo'), (i.has_token ? '<span style="color:var(--green)">✓ Đã có user token</span>' : '<span style="color:var(--red)">✗ Chưa có user token - chưa tạo được flow Botcake</span>')
-    + (msg ? ` · ${esc(msg)}` : ''));
-  $('#bcUserCheck').disabled = $('#bcUserDel').disabled = !i.has_token;
-}
-$('#bcUserSave').onclick = e => busy(e.target, async () => {
-  const token = $('#bcUserTok').value.trim(); if(!token){ toast('Dán Botcake user token.'); return; }
-  try { const r = await api('/api/botcake/user-token', {method:'POST', body: JSON.stringify({token})}); toast(r.message); await bcUserRefresh(r.message); }
-  finally { $('#bcUserTok').value = ''; }
-});
-$('#bcUserCheck').onclick = e => busy(e.target, async () => {
-  const r = await api('/api/botcake/user-token/check', {method:'POST'}); toast((r.ok ? '✓ ' : '✗ ') + r.message); await bcUserRefresh(r.message);
-});
-$('#bcUserDel').onclick = e => busy(e.target, async () => {
-  if(!confirm('Xóa Botcake user token?')) return;
-  const r = await api('/api/botcake/user-token/delete', {method:'POST'}); toast(r.message); await bcUserRefresh();
-});
-bcUserRefresh();
 $('#pmDel').onclick = () => deletePages([pmFolder]);
 $('#pmSave').onclick = e => busy(e.target, async () => {
   const slots = [$('#pmS1').checked && 1, $('#pmS2').checked && 2].filter(Boolean);

@@ -69,7 +69,7 @@ SETS = [{"set_no": 1, "links": [{"name": "👉Váy đỏ", "url": MAIN}, {"name"
 def setup():
     db.init_db() if hasattr(db, "init_db") else None
     api._save_keys({PID: KEY})
-    api._save_user_token("bc_user_token_987654321")
+    api._save_user_token(PID, "bc_user_token_987654321")
 
 
 def test_1_build_content_from_set_links_only():

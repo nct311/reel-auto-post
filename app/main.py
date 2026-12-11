@@ -342,27 +342,28 @@ def botcake_key_delete(body: dict[str, Any] = Body(...)):
     return r
 
 
-@app.get("/api/botcake/user-token")
-def botcake_user_token_info():
-    return {"has_token": bool(botcake_api.user_token())}  # không bao giờ trả token
-
-
 @app.post("/api/botcake/user-token")
 def botcake_user_token_save(body: dict[str, Any] = Body(...)):
-    r = botcake_api.save_user_token(str(body.get("token") or ""))
+    r = botcake_api.save_user_token(_page_id_of(str(body.get("page_folder", ""))), str(body.get("token") or ""))
     if not r["ok"]:
         raise HTTPException(400, r["message"])
     return r
 
 
 @app.post("/api/botcake/user-token/check")
-def botcake_user_token_check():
-    return botcake_api.check_user_token(None, list(botcake_api.load_keys()))
+def botcake_user_token_check(body: dict[str, Any] = Body(...)):
+    pid = _page_id_of(str(body.get("page_folder", "")))
+    if not botcake_api.user_token_for(pid):
+        raise HTTPException(400, "Page chưa có User token Botcake.")
+    return botcake_api.check_user_token(pid)
 
 
 @app.post("/api/botcake/user-token/delete")
-def botcake_user_token_delete():
-    return botcake_api.delete_user_token()
+def botcake_user_token_delete(body: dict[str, Any] = Body(...)):
+    r = botcake_api.delete_user_token(_page_id_of(str(body.get("page_folder", ""))))
+    if not r["ok"]:
+        raise HTTPException(400, r["message"])
+    return r
 
 
 @app.post("/api/botcake/export")
