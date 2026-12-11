@@ -60,7 +60,7 @@ def test_4_first_run_empty_db():
         clip("A", "2.12.1_hook.mp4"), clip("B", "2.12.2_hook.mp4"),
         clip("C", "( đăng )27.10.1.mp4"), clip("D", "3.12.1_hook.mp4")], True)
     v = library.clip_view()
-    assert v["counts"] == {"posted": 0, "unposted": 4}  # "( đăng )" không tính là đã đăng
+    assert v["counts"] == {"posted": 0, "unposted": 4, "pending": 0, "wait_link": 4}  # "( đăng )" không tính là đã đăng; chưa có link = Chờ link
 
 
 def test_5_mark_folder_first_run():
@@ -70,7 +70,7 @@ def test_5_mark_folder_first_run():
     h = db.history_map()["A"]
     assert h["src"] == "MANUAL_FIRST_RUN" and h["post_id"] is None and h["marked_at"]
     v = library.clip_view()
-    assert v["counts"] == {"posted": 2, "unposted": 2}
+    assert v["counts"] == {"posted": 2, "unposted": 2, "pending": 0, "wait_link": 2}
     again = library.mark_posted(["A"])
     assert again["added"] == 0 and again["skipped"] == 1
 

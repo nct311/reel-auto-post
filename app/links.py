@@ -72,8 +72,11 @@ def _parse(page_folder: str, code: str, text: str) -> dict[str, Any]:
     else:
         name = shopee.short_name(main["name"]) if main["name"] else ""
         note = f"{note} - caption dùng tên đã dán" if name else note
+    long_url, long_note = shopee.long_link(main["url"])   # caption dùng link dài (11/12/2026)
+    if shopee.is_short(main["url"]) and not long_url:
+        warnings = [*warnings, f"Chưa đổi được link rút gọn sang link dài ({long_note}) - lúc đăng tool sẽ thử lại."]
     return {"ok": True, "page": page, "sets": sets, "warnings": warnings, "main": main, "full": full or "",
-            "name": name, "note": note}
+            "name": name, "note": note, "caption_url": long_url or ""}
 
 
 def draft(page_folder: str, code: str, text: str) -> dict[str, Any]:
@@ -81,12 +84,13 @@ def draft(page_folder: str, code: str, text: str) -> dict[str, Any]:
     p = _parse(page_folder, code, text)
     if not p["ok"]:
         return p
-    row = {"url": p["main"]["url"], "product_name": p["name"], "sets_json": json.dumps(p["sets"], ensure_ascii=False)}
+    row = {"url": p["main"]["url"], "product_name": p["name"], "sets_json": json.dumps(p["sets"], ensure_ascii=False),
+           "caption_url": p["caption_url"]}
     doc = linkdoc.from_stored(row, code=code)
     auto = _auto(p["page"], code, doc)
     return {"ok": auto.ok, "message": auto.message, "caption_main": cap_mod.main_part(auto.text),
             "caption_len": auto.length, "caption_max": cap_mod.MANUAL_MAX, "product_name": p["name"],
-            "link_line": cap_mod.link_line(p["main"]["url"]), "warnings": p["warnings"]}
+            "link_line": cap_mod.link_line(p["caption_url"] or p["main"]["url"]), "warnings": p["warnings"]}
 
 
 def save(page_folder: str, code: str, text: str, caption: str | None = None) -> dict[str, Any]:
@@ -115,13 +119,18 @@ def _save(page_folder: str, code: str, text: str, caption: str | None) -> dict[s
         name = shopee.short_name(main["name"]) if main["name"] else ""
         note = f"{note} - caption dùng tên đã dán" if name else note
     sets_json = json.dumps(sets, ensure_ascii=False)
+    caption_url, long_note = shopee.long_link(main["url"])   # Facebook không đọc được s.shopee.vn trong caption
+    caption_url = caption_url or ""
+    if shopee.is_short(main["url"]) and not caption_url:
+        warnings = [*warnings, f"Chưa đổi được link rút gọn sang link dài ({long_note}) - lúc đăng tool sẽ thử lại."]
+    log.info("LINK_LONG page=%s code=%s %s", page_folder, code, long_note)
     manual = cap_mod.main_part(caption or "")
     if manual:   # trùng y caption tự sinh thì coi như không sửa (để tool tự sinh tiếp như cũ)
         auto = _auto(page, code, linkdoc.from_stored({"url": main["url"], "product_name": name,
-                                                      "sets_json": sets_json}, code=code))
+                                                      "sets_json": sets_json, "caption_url": caption_url}, code=code))
         if manual == cap_mod.main_part(auto.text):
             manual = ""
-    db.set_link(page_folder, code, main["url"], name, full or "", note, sets_json, manual)
+    db.set_link(page_folder, code, main["url"], name, full or "", note, sets_json, manual, caption_url)
     n = sum(len(x["links"]) for x in sets)
     log.info("LINK_SAVED page=%s code=%s sets=%s links=%s name=%r (%s)", page_folder, code, len(sets), n, name[:40], note)
     from . import scheduler
@@ -187,6 +196,7 @@ def list_for_day(day: str) -> dict[str, Any]:
                        (preview_plan.get((p["drive_folder"], s)) or {}).get("note", "").endswith("Giờ hẹn riêng.")),
                    "job_status": job["status"] if job else "",
                    "plan_status": pr.get("status") or "", "url": lk["url"] if lk else "",
+                   "caption_url": (lk.get("caption_url") or "") if lk else "",
                    "product_name": lk["product_name"] if lk else "", "name_note": lk["name_note"] if lk else "",
                    "status": status, "done": done}
             if lk:

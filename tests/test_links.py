@@ -29,6 +29,7 @@ cfg.load_tokens = lambda: {"111": "tok"}
 SLUG = ("https://shopee.vn/%C3%81o-len-Cardigan-c%E1%BB%95-ch%E1%BB%AF-V-d%C3%A0nh-cho-n%E1%BB%AF-Phong-c%C3%A1ch-m"
         "%E1%BB%9Bi-Slim-fit-i.1046745834.54317360046?gads_t_sig=x")
 SHORT = "https://s.shopee.vn/80EiREcqKI"
+LONG = "https://shopee.vn/product/1046745834/54317360046"   # link dài của SHORT (bỏ mã phiên gads_t_sig)
 OPENED = []
 
 
@@ -74,13 +75,15 @@ def test_2_save_validates_and_builds_caption():
     assert not links.save("khong-co", "9.12.1", SHORT)["ok"]
     r = links.save(PAGE["drive_folder"], "9.12.1", SHORT)
     assert r["ok"] and r["status"] == "Sẵn sàng đăng" and r["product_name"] == "Áo len Cardigan cổ chữ V"
-    main, last = r["caption"].rsplit("\n", 1)
-    assert last == f"Link mua giảm 20%: {SHORT}"                      # dòng link ở CUỐI caption, sau hashtag
-    assert main.split("\n")[-1].startswith("#") and "Link mua" not in main
+    lines = r["caption"].split("\n")
+    assert lines[1] == f"Link mua giảm 20%: {LONG}"      # 11/12: dòng link ngay sau dòng đầu, link DÀI, trước hashtag
+    assert SHORT not in r["caption"] and lines[-1].startswith("#")
+    main = "\n".join(lines[:1] + lines[2:])
     assert len(main) == r["caption_len"] < 150 and len(r["hashtags"]) == 6 and "Áo len Cardigan" in main
-    assert r["comment"].startswith(f"Link mua giảm 20%: {SHORT}")
+    assert r["comment"].startswith(f"Link mua giảm 20%: {LONG}")
     row = db.get_link(PAGE["drive_folder"], "9.12.1")
     assert row["url"] == SHORT and row["product_name"] == "Áo len Cardigan cổ chữ V"   # lưu SQLite
+    assert row["caption_url"] == LONG                                                  # link dài lưu riêng cho caption
 
 
 def test_3_list_wait_and_ready():
@@ -151,8 +154,8 @@ def test_6_paste_sets_block_splits_and_builds_comment():
             {"set_no": 3, "links": [{"name": "Quần jean ống rộng", "url": "https://s.shopee.vn/DDD444"}]}]
     assert r["sets"] == want and r["set_count"] == 3 and r["link_count"] == 4
     assert r["url"] == SHORT and r["product_name"] == "Áo len Cardigan cổ chữ V"   # link chính = đầu Set 1
-    assert r["caption"].rsplit("\n", 1)[-1] == f"Link mua giảm 20%: {SHORT}"
-    assert r["comment"] == (f"Link mua giảm 20%: {SHORT}\n\nSet 1:\nÁo mẫu trái: {SHORT}\n"
+    assert r["caption"].split("\n")[1] == f"Link mua giảm 20%: {LONG}"
+    assert r["comment"] == (f"Link mua giảm 20%: {LONG}\n\nSet 1:\nÁo mẫu trái: {SHORT}\n"
                             "Áo mẫu phải: https://s.shopee.vn/BBB222\n\nSet 2:\nÁo chấm bi: https://s.shopee.vn/CCC333\n\n"
                             "Set 3:\nQuần jean ống rộng: https://s.shopee.vn/DDD444")
     # mở lại (đọc từ SQLite): đúng Set, đúng tên + link, đoạn sửa dựng lại được
@@ -209,8 +212,8 @@ def test_7_real_post_sends_no_comment():
         job = db.get_job(e["job"]["id"])
         assert job["status"] == pub.POSTED, (job["status"], job["error_message"])
         assert "comment" not in sent and job["comment_status"] == "OFF"   # 10/12/2026: không đăng comment ghim
-        assert sent["caption"].split("\n")[-1] == f"Link mua giảm 20%: {SHORT}"   # caption lên FB: link ở cuối
-        assert sent["caption"].split("\n")[-2].startswith("#")
+        assert sent["caption"].split("\n")[1] == f"Link mua giảm 20%: {LONG}"   # caption lên FB: dòng 2, link dài
+        assert sent["caption"].split("\n")[-1].startswith("#") and "s.shopee.vn" not in sent["caption"]
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():
@@ -243,15 +246,16 @@ def test_8_manual_caption_edit_save_and_post_exact():
 
     # 3) sửa tay: thêm chữ, đổi hashtag
     mine = "Set đồ đi chơi cuối tuần siêu xinh 💖\n👇 Đủ link ở bình luận\n#ShopeeVN #OOTD #AoLen #DiChoi"
+    mine_cap = "Set đồ đi chơi cuối tuần siêu xinh 💖\nLink mua giảm 20%: " + LONG + "\n👇 Đủ link ở bình luận\n#ShopeeVN #OOTD #AoLen #DiChoi"
     r = links.save(folder, code, SETS_TEXT, mine)
     assert r["ok"] and r["caption_manual"] and r["caption_main"] == mine
-    assert r["caption"] == f"{mine}\nLink mua giảm 20%: {SHORT}"
+    assert r["caption"] == mine_cap
     assert db.get_link(folder, code)["manual_caption"] == mine
     # mở lại / ghép lại không sinh caption mới đè lên
     row = next(x for x in links.list_for_day("2026-12-10")["rows"] if x["code"] == code and x["page_folder"] == folder)
     assert row["caption_manual"] and row["caption_main"] == mine
     m = next(x for x in match_service.match_one_page(folder, 10, 12)["rows"] if x["code"] == code)
-    assert m["status"] == "READY" and m["caption"]["text"] == f"{mine}\nLink mua giảm 20%: {SHORT}"
+    assert m["status"] == "READY" and m["caption"]["text"] == mine_cap
     assert cap_mod.check_manual("Link mua giảm 20%: x\n" + "C" * 150) is None   # dòng link không tính vào 150
 
     # 4) đăng thật (Meta giả lập): caption lên Facebook đúng y caption đã sửa
@@ -287,7 +291,7 @@ def test_8_manual_caption_edit_save_and_post_exact():
         pub.publisher.run_due_once()
         job = db.get_job(e["job"]["id"])
         assert job["status"] == pub.POSTED, (job["status"], job["error_message"])
-        assert sent["caption"] == f"{mine}\nLink mua giảm 20%: {SHORT}", sent["caption"]
+        assert sent["caption"] == mine_cap, sent["caption"]
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():

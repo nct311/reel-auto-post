@@ -361,7 +361,7 @@ Set 2:
         </div>
         <div class="row" style="margin-top:6px">
           <button class="btn-primary" id="lkSave">Lưu link</button>
-          <span class="small muted">Tool tự tách theo dòng Set 1/2/3 (tên trước dấu ":", link Shopee sau dấu ":"). Link đầu tiên của Set 1 là link chính: dòng cuối caption là "Link mua giảm 20%: link chính". Không đăng comment ghim - đủ các Set được đẩy vào Botcake, khách nhắn inbox Page thì Botcake trả link.</span>
+          <span class="small muted">Tool tự tách theo dòng Set 1/2/3 (tên trước dấu ":", link Shopee sau dấu ":"). Link đầu tiên của Set 1 là link chính: dòng 2 caption (ngay sau dòng đầu, trước hashtag) là "Link mua giảm 20%: link chính" - tool tự đổi link rút gọn s.shopee.vn sang link dài shopee.vn. Không đăng comment ghim - đủ các Set được đẩy vào Botcake, khách nhắn inbox Page thì Botcake trả link.</span>
         </div>
         <div id="lkResult" style="margin-top:8px"></div>
         <div class="scroll" style="margin-top:8px"><table id="tLinks">
@@ -601,7 +601,8 @@ Các clip này về Chưa đăng và tool không tự tick lại.`)) return;
 function renderOverview(){
   const o = overviewData;
   $('#pgCount').innerHTML = `(${o.pages_enabled}/${o.pages_total} đang bật${o.pages_without_id ? ` · <span style="color:var(--red)">${o.pages_without_id} chưa có ID</span>` : ''})`;
-  $('#sClips').textContent = `(${o.clips_unposted} chưa đăng · ${o.clips_posted} đã đăng)`;
+  const cc = (clipData && clipData.counts) || {};
+  $('#sClips').textContent = `(${o.clips_unposted} chưa đăng` + (cc.pending !== undefined ? `: ${cc.pending} chờ đăng, ${cc.wait_link} chờ link` : '') + ` · ${o.clips_posted} đã đăng)`;
   $('#firstRunBanner').classList.toggle('hidden', o.first_run_completed);
   renderScan(o.scan);
   $('#delSummary').textContent = `Đã xóa (${o.deleted.length})`;
@@ -763,6 +764,15 @@ function tickState(ids, cut = []){
   return ids.every(i => selClips.has(i)) ? 'checked' : '';   // clip tự đánh dấu theo ngày cắt luôn tính là đã tick
 }
 const cutIds = clips => clips.filter(isCutPosted).map(c => c.id);
+// Clip chưa đăng: Chờ link (chưa có link) / Chờ đăng (đã lưu link, vào lịch) / Đang đăng / Lỗi (11/12/2026)
+const QB = {WAIT_LINK:'b-grey', PENDING:'b-blue', POSTING:'b-blue', ERROR:'b-red'};
+function clipQueue(x){
+  const q = x.queue || 'WAIT_LINK';
+  const at = x.queue_at ? ` <span class="muted">lúc ${esc(x.queue_at.slice(8,10))}/${esc(x.queue_at.slice(5,7))} ${esc(x.queue_at.slice(11,16))}</span>`
+    : (q==='PENDING' ? ' <span class="muted">theo lịch</span>' : '');
+  return `<span class="badge ${QB[q]||'b-grey'}" title="${esc(x.queue_note||'')}">${esc(x.queue_label||'Chờ link')}</span>${at}`
+    + (q==='WAIT_LINK' && x.day && x.month && x.session ? ` <button class="btn-secondary" style="min-height:26px;padding:0 8px" data-addlink="${esc(x.page||'')}" data-d="${x.day}" data-m="${x.month}" data-s="${x.session}">Thêm link</button>` : '');
+}
 function renderClipTree(){
   const c = clipData.counts || {};
   $('#cUnposted').textContent = c.unposted || 0; $('#cPosted').textContent = c.posted || 0;
@@ -788,7 +798,7 @@ function renderClipTree(){
           <span style="min-width:220px">${esc(x.name)}</span><span class="muted">${MB(x.size)}</span>
           ${x.posted ? `<span class="badge b-grey">Đã đăng</span> <span class="muted">${x.post_id ? 'post_id '+esc(x.post_id)+' · '+esc(x.posted_at||'') : (x.src==='AUTO_CUTOFF_7_12' ? 'Tự đánh dấu theo ngày cắt' : 'Đã đăng tay - chưa có post_id')+' · đánh dấu '+esc(x.marked_at||'')}</span>
               ${x.src!=='POSTED' ? `<button class="btn-secondary" style="min-height:26px;padding:0 8px" data-unmark="${esc(x.id)}" data-name="${esc(x.name)}">Bỏ đánh dấu</button>` : ''}`
-            : `<span class="badge b-green">Chưa đăng</span>`}
+            : clipQueue(x)}
           ${x.code_error && x.code_error!=='NO_CODE' ? `<span class="badge b-yellow">${esc(x.code_error)}</span>` : ''}
           ${x.marked_dang ? '<span class="muted">(tên có "( đăng )")</span>' : ''}
         </div>`).join('')}</div>`;
@@ -811,6 +821,14 @@ function renderClipTree(){
     // bỏ tick folder đã tick sẵn theo ngày cắt = bỏ đánh dấu Đã đăng (tool không tự tick lại)
     if(!confirm(`Bỏ tick ${x.dataset.name} (${cut.length} clip đã tick sẵn Đã đăng)?\nCác clip này về Chưa đăng và tool không tự tick lại.`)){ renderClipTree(); return; }
     api('/api/posted/unmark', {method:'POST', body: JSON.stringify({ids: cut})}).then(r => { toast(r.message); loadPages(); }).catch(e => { toast(e.message); renderClipTree(); });
+  });
+  // Thêm link: mở Hàng chờ › Nhập link đúng Page + ngày + buổi của clip
+  document.querySelectorAll('[data-addlink]').forEach(b => b.onclick = async () => {
+    location.hash = '#queue';
+    await lkFill(`${b.dataset.addlink}|${b.dataset.d}.${b.dataset.m}.${b.dataset.s}`);   // chờ nạp đủ danh sách Page
+    if($('#lkPage').value !== b.dataset.addlink){ toast('Page này đang Tắt đăng - bật đăng trong Bảng Page rồi thêm link.'); return; }
+    const box = document.querySelector('[data-fold="links"]'); if(box) box.scrollIntoView({block:'start'});
+    $('#lkText').focus(); toast('Dán đoạn Set link cho clip này rồi bấm Lưu link');
   });
   document.querySelectorAll('[data-unmark]').forEach(b => b.onclick = () => {
     if(!confirm(`Bỏ đánh dấu Đã đăng cho clip ${b.dataset.name}?\n(Chỉ bỏ được đánh dấu tay / tự động, không bỏ được bài app đã đăng thật.)`)) return;
@@ -1399,7 +1417,7 @@ async function lkFill(k){
   $('#lkText').value = row && row.text ? row.text : '';
   lkCapAuto = row ? (row.caption_auto_main || '') : '';
   lkCapSet(row ? (row.caption_main || '') : '', !!(row && row.caption_manual));
-  $('#lkCapLink').textContent = row && row.url ? 'Dòng cuối tool tự thêm (sau hashtag): Link mua giảm 20%: ' + row.url : '';
+  $('#lkCapLink').textContent = row && row.url ? 'Dòng 2 tool tự thêm (ngay sau dòng đầu): Link mua giảm 20%: ' + (row.caption_url || row.url) : '';
   openFold('links'); $('#lkText').focus(); $('#lkText').select();
 }
 // ---- ô caption sửa tay
@@ -1420,7 +1438,7 @@ async function lkDraft(){
   try {
     const r = await api('/api/links/draft', {method:'POST', body: JSON.stringify({page_folder: $('#lkPage').value, code, text})});
     if(seq !== lkDraftSeq) return;
-    lkCapAuto = r.caption_main || ''; $('#lkCapLink').textContent = r.link_line ? 'Dòng cuối tool tự thêm (sau hashtag): ' + r.link_line : '';
+    lkCapAuto = r.caption_main || ''; $('#lkCapLink').textContent = r.link_line ? 'Dòng 2 tool tự thêm (ngay sau dòng đầu): ' + r.link_line : '';
     if(!lkCapEdited) lkCapSet(lkCapAuto, false); else lkCapCount();
   } catch(err){ if(seq === lkDraftSeq) $('#lkCapLink').textContent = '⚠ ' + err.message; }
 }
@@ -1491,6 +1509,7 @@ $('#lkSave').onclick = e => busy(e.target, async () => {
     lkSavedRender();
     $('#lkText').value = ''; lkCapAuto = ''; lkCapSet('', false); $('#lkCapLink').textContent = '';
     toast('Đã lưu link'); loadLinks(); histStamp = null; refreshHistory(true);
+    loadPages().catch(()=>{});   // Clip trên Drive: clip vừa có link chuyển ngay sang Chờ đăng
   } catch(err){ $('#lkResult').innerHTML = `<div class="small" style="color:var(--red)">✗ ${esc(err.message)}</div>`; throw err; }
 });
 

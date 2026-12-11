@@ -12,7 +12,7 @@ import html
 import re
 import urllib.error
 import urllib.request
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit
 
 from .logs import log
 
@@ -94,4 +94,66 @@ def product_name(url: str, timeout: int = 12) -> tuple[str | None, str]:
         return None, "Link chuyển hướng quá nhiều lần"
     except (OSError, ValueError) as e:
         log.warning("SHOPEE_NAME_FAIL url=%s %s", url[:60], type(e).__name__)
+        return None, f"Không mở được link ({type(e).__name__})"
+
+
+# ---------- link dài cho caption (11/12/2026) ----------
+# Facebook không đọc được link rút gọn s.shopee.vn trong caption -> đổi sang link dài shopee.vn của ĐÚNG sản phẩm.
+# Giữ tham số tiếp thị liên kết (utm_*, mmp_pid, uls_trackid) để Shopee vẫn tính hoa hồng; bỏ mã phiên dùng 1 lần
+# (credential_token, gads_t_sig, exp_group, __mobile__...) vì chúng đổi mỗi lần mở và làm link dài ~700 ký tự.
+_ITEM_RES = (re.compile(r"-i\.(\d+)\.(\d+)/?$"), re.compile(r"/product/(\d+)/(\d+)/?$"),
+             re.compile(r"^/[A-Za-z0-9_]+/(\d+)/(\d+)/?$"))
+KEEP_PARAMS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "mmp_pid", "uls_trackid")
+SHORT_HOSTS = ("s.shopee.vn", "shope.ee", "shp.ee")
+
+
+def is_short(url: str) -> bool:
+    host = (urlsplit((url or "").strip()).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in SHORT_HOSTS)
+
+
+def _item_ids(url: str) -> tuple[str, str] | None:
+    p = urlsplit(url)
+    if (p.hostname or "").lower() not in ("shopee.vn", "www.shopee.vn"):
+        return None
+    for rx in _ITEM_RES:
+        m = rx.search(p.path)
+        if m:
+            return m.group(1), m.group(2)
+    return None
+
+
+def canonical(url: str) -> str | None:
+    """https://shopee.vn/product/<shopid>/<itemid>?<tham số affiliate> - None nếu không phải trang 1 sản phẩm."""
+    ids = _item_ids(url)
+    if not ids:
+        return None
+    q = [(k, v) for k, v in parse_qsl(urlsplit(url).query, keep_blank_values=False) if k in KEEP_PARAMS]
+    return f"https://shopee.vn/product/{ids[0]}/{ids[1]}" + (f"?{urlencode(q)}" if q else "")
+
+
+def long_link(url: str, timeout: int = 12) -> tuple[str | None, str]:
+    """(link dài hoặc None, ghi chú). Chỉ đi theo chuyển hướng (không tải trang), không ném lỗi."""
+    url = (url or "").strip()
+    if not is_short(url):
+        c = canonical(url)
+        return (c or url), ("Link đã là link dài" if c else "Không phải link rút gọn - giữ nguyên")
+    cur = url
+    try:
+        for _ in range(6):
+            try:
+                resp = _open(cur, timeout)
+                resp.close()
+                return None, "Link rút gọn không chuyển hướng tới trang sản phẩm"
+            except urllib.error.HTTPError as e:
+                loc = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
+                if not loc:
+                    return None, f"Shopee trả về lỗi {e.code}"
+                cur = urljoin(cur, loc)
+                c = canonical(cur)
+                if c:
+                    return c, "Đã đổi sang link dài shopee.vn"
+        return None, "Link chuyển hướng quá nhiều lần"
+    except (OSError, ValueError) as e:
+        log.warning("SHOPEE_LONG_FAIL url=%s %s", url[:60], type(e).__name__)
         return None, f"Không mở được link ({type(e).__name__})"

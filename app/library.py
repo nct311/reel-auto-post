@@ -18,8 +18,9 @@ def clip_view() -> dict[str, Any]:
     pages = {p["drive_folder"]: p for p in cfg.load_pages()}
     hist = db.history_map()
     groups: dict[str, dict[str, Any]] = {}
-    counts = {"posted": 0, "unposted": 0}
+    counts = {"posted": 0, "unposted": 0, "pending": 0, "wait_link": 0}
     cutoff, excluded = cutoff_date(), _cutoff_excluded()
+    q = _queue_info()
     for c in db.all_clips():
         page = pages.get(c["page_folder"])
         if page is None:
@@ -28,7 +29,7 @@ def clip_view() -> dict[str, Any]:
         posted = h is not None
         counts["posted" if posted else "unposted"] += 1
         item = {
-            "id": c["drive_id"], "name": c["name"], "size": c["size"], "code": c["code_key"],
+            "id": c["drive_id"], "page": c["page_folder"], "name": c["name"], "size": c["size"], "code": c["code_key"],
             "day": c["day"], "month": c["month"], "session": c["session"], "code_error": c["code_error"],
             "marked_dang": bool(c["marked_dang"]), "posted": posted,
             "src": h["src"] if h else None, "post_id": h["post_id"] if h else None,
@@ -38,6 +39,9 @@ def clip_view() -> dict[str, Any]:
         d = clip_date(c["day"], c["month"], cutoff)
         item["before_cutoff"] = d is not None and d <= cutoff
         item["cut_excluded"] = c["drive_id"] in excluded
+        if not posted:   # Chưa đăng: tách rõ Chờ link (chưa có link) / Chờ đăng (đã lưu link, vào lịch) (11/12/2026)
+            item.update(_queue_state(c, q))
+            counts["pending" if item["queue"] != "WAIT_LINK" else "wait_link"] += 1
         pg = groups.setdefault(c["page_folder"], {"page": c["page_folder"], "page_name": page["page_name"],
                                                    "folders": {}})
         if c["code_key"]:
@@ -55,6 +59,64 @@ def clip_view() -> dict[str, Any]:
         g["folders"] = sorted(g["folders"].values(), key=lambda x: (-x["month"], -x["day"], x["session"]))
         out.append(g)
     return {"pages": out, "counts": counts, "cutoff": cutoff_view(out), "first_run_completed": db.first_run_completed()}
+
+
+_JOB_OPEN = ("QUEUED", "RETRY_WAIT", "POSTING")
+_JOB_BAD = ("FAILED", "HELD", "NEEDS_CHECK")
+
+
+def _queue_info() -> dict[str, Any]:
+    """Đọc 1 lần: link đã lưu, bài theo clip / theo Page+mã, giờ lịch từng buổi."""
+    links = {(r["page_folder"], r["code"]) for r in db._q("SELECT page_folder, code FROM post_links")}
+    by_clip: dict[str, dict[str, Any]] = {}
+    by_code: dict[tuple[str, str], dict[str, Any]] = {}
+    for j in db.list_jobs(limit=2000):            # mới nhất trước: giữ bài mới nhất còn ý nghĩa
+        if j["status"] == "CANCELLED":
+            continue
+        by_clip.setdefault(j.get("clip_id") or "", j)
+        by_code.setdefault((j["page_folder"], j["code"]), j)
+    plan = {(r["page_folder"], r["day"], r["session"]): r["planned_at"]
+            for r in db._q("SELECT page_folder, day, session, planned_at FROM day_plan")}
+    custom = {(r["page_folder"], r["day"], r["session"]): r["planned_at"]
+              for r in db._q("SELECT page_folder, day, session, planned_at FROM slot_times")}
+    return {"links": links, "by_clip": by_clip, "by_code": by_code, "plan": plan, "custom": custom}
+
+
+def _preview_at(q: dict[str, Any], day: str, folder: str, session: int) -> str:
+    """Ngày chưa lập lịch: giờ dự kiến (cùng cách tính với bảng Nhập link, không lưu gì)."""
+    cache = q.setdefault("preview", {})
+    if day not in cache:
+        try:
+            from datetime import datetime as _dt
+
+            from . import scheduler
+            rows = scheduler.compute_plan(_dt.strptime(day, "%Y-%m-%d").replace(tzinfo=db.VN_TZ))
+            cache[day] = {(r["page_folder"], r["session"]): r["planned_at"] for r in rows}
+        except Exception:  # không có giờ dự kiến thì hiện "theo lịch"
+            cache[day] = {}
+    return cache[day].get((folder, session), "")
+
+
+def _queue_state(c: dict[str, Any], q: dict[str, Any]) -> dict[str, Any]:
+    """Trạng thái clip chưa đăng: WAIT_LINK | PENDING (Chờ đăng) | POSTING | ERROR, kèm giờ sẽ đăng nếu biết."""
+    code, folder = c["code_key"], c["page_folder"]
+    job = q["by_clip"].get(c["drive_id"]) or (q["by_code"].get((folder, code)) if code else None)
+    if job and job["status"] == "POSTING":
+        return {"queue": "POSTING", "queue_label": "Đang đăng", "queue_at": ""}
+    if job and job["status"] in _JOB_OPEN:
+        return {"queue": "PENDING", "queue_label": "Chờ đăng", "queue_at": job["run_at"]}
+    if job and job["status"] in _JOB_BAD:
+        return {"queue": "ERROR", "queue_label": "Lỗi - xem Lịch sử", "queue_at": "",
+                "queue_note": job.get("error_message") or ""}
+    if code and (folder, code) in q["links"]:
+        at = ""
+        if c["day"] and c["month"] and c["session"]:
+            year = date.today().year
+            day = f"{year}-{int(c['month']):02d}-{int(c['day']):02d}"
+            at = (q["custom"].get((folder, day, c["session"])) or q["plan"].get((folder, day, c["session"]))
+                  or _preview_at(q, day, folder, c["session"]))
+        return {"queue": "PENDING", "queue_label": "Chờ đăng", "queue_at": at}
+    return {"queue": "WAIT_LINK", "queue_label": "Chờ link", "queue_at": ""}
 
 
 # ---------------- lần chạy đầu: tự đánh dấu theo ngày cắt ----------------

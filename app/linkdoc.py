@@ -40,6 +40,7 @@ class LinkDoc:
     errors: list[str]
     warnings: list[str]
     main_name: str = ""     # tên dùng cho caption (tên thật lấy từ link Shopee; trống thì dùng tên đã dán)
+    caption_url: str = ""   # link dài shopee.vn của link chính, dùng trong caption (11/12/2026)
 
     @property
     def links(self) -> list[ProductLink]:
@@ -182,5 +183,8 @@ def stored_sets(row: dict) -> list[dict]:
 
 def from_stored(row: dict, code: str | None = None) -> LinkDoc:
     if not row.get("sets_json"):     # bản ghi cũ: giữ đúng hash cũ để bài đã tạo không bị coi là đổi link
-        return from_link(row["url"], row.get("product_name", ""), code=code)
-    return from_sets(stored_sets(row), row.get("product_name", ""), code=code)
+        doc = from_link(row["url"], row.get("product_name", ""), code=code)
+    else:
+        doc = from_sets(stored_sets(row), row.get("product_name", ""), code=code)
+    doc.caption_url = row.get("caption_url") or ""
+    return doc

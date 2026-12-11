@@ -1,10 +1,11 @@
 """Caption + comment link tự sinh từ link Shopee nhập trong tool (mục 7, FR-11, FR-15).
 
-Caption đăng lên Meta (chủ shop chốt 09/12/2026: dòng link xuống CUỐI caption):
-    <câu mở đầu>                                        ┐
-    💬 Nhắn tin Page để nhận đủ link                     ├ caption chính: dưới 150 ký tự, đúng 6 hashtag
+Caption đăng lên Meta (chủ shop chốt 11/12/2026: dòng link ngay SAU dòng caption chính, TRƯỚC hashtag;
+link là link dài shopee.vn - Facebook không đọc được link rút gọn s.shopee.vn):
+    <câu mở đầu>                                        ┐ caption chính
+    Link mua giảm 20%: <link dài shopee.vn>              <- dòng 2, tính NGOÀI 150 ký tự
+    💬 Nhắn tin Page để nhận đủ link                     ├ dưới 150 ký tự, đúng 6 hashtag
     #ShopeeVN #ShopeeFinds #ShopeeHaul #<3 hashtag danh mục> ┘
-    Link mua giảm 20%: <link chính>                      <- DÒNG CUỐI, tính NGOÀI 150 ký tự
 Từ 10/12/2026 KHÔNG đăng comment ghim nữa: link Set chỉ đưa vào Botcake (khách nhắn inbox -> Botcake trả link).
 
 Tên hiển thị "Link mua giảm 20%": Graph API (Reels finish / comments) KHÔNG có trường đặt tên cho link;
@@ -83,9 +84,9 @@ def main_product(doc: LinkDoc) -> tuple[str, str, bool]:
     """(tên, link, có đúng là Set 1 không). Link chính duy nhất của mỗi Reel."""
     for s in doc.sets:
         if s.set_no == 1 and s.links:
-            return doc.main_name or s.links[0].product_name, s.links[0].url, True
+            return doc.main_name or s.links[0].product_name, doc.caption_url or s.links[0].url, True
     first = doc.links[0]
-    return doc.main_name or first.product_name, first.url, False
+    return doc.main_name or first.product_name, doc.caption_url or first.url, False
 
 
 def link_line(link: str) -> str:
@@ -98,21 +99,35 @@ def _assemble(opening: str, tags: list[str]) -> str:
 
 
 def _with_link(main: str, link: str) -> str:
-    """Dòng link chính ở CUỐI caption (sau hashtag), trên 1 dòng riêng, tính ngoài 150 ký tự."""
-    return f"{main}\n{link_line(link)}"
+    """Dòng link chính ngay SAU dòng caption chính (dòng 2), trước hashtag, tính ngoài 150 ký tự."""
+    first, _, rest = main.partition("\n")
+    return f"{first}\n{link_line(link)}" + (f"\n{rest}" if rest else "")
 
 
-def link_last(text: str) -> str:
-    """Caption: bảo đảm dòng "Link mua giảm 20%: ..." là dòng CUỐI (bài tạo trước 09/12 để dòng này ở đầu)."""
+def link_second(text: str) -> str:
+    """Caption: bảo đảm dòng "Link mua giảm 20%: ..." là dòng 2 (bài cũ để dòng này ở đầu / ở cuối)."""
     lines = (text or "").split("\n")
     for i, ln in enumerate(lines):
         if ln.startswith(LINK_LABEL + ":"):
-            return "\n".join(lines[:i] + lines[i + 1:] + [ln]) if i != len(lines) - 1 else text
+            rest = lines[:i] + lines[i + 1:]
+            return "\n".join(rest[:1] + [ln] + rest[1:]) if rest else ln
     return text
 
 
-def last_line_ok(text: str, link: str) -> bool:
-    return (text or "").rsplit("\n", 1)[-1] == link_line(link)
+link_last = link_second   # tên cũ (trước 11/12/2026)
+
+
+def second_line_ok(text: str, link: str) -> bool:
+    lines = (text or "").split("\n")
+    return len(lines) > 1 and lines[1] == link_line(link)
+
+
+def replace_link(text: str, old: str, new: str) -> str:
+    """Thay link trong dòng "Link mua giảm 20%: ..." (đổi link rút gọn sang link dài lúc đăng)."""
+    return "\n".join(link_line(new) if ln == link_line(old) else ln for ln in (text or "").split("\n"))
+
+
+last_line_ok = second_line_ok   # tên cũ
 
 
 def link_first(text: str) -> str:

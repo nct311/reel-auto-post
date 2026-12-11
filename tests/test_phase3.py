@@ -29,12 +29,17 @@ def tags(text):
 
 
 # ---------------- caption ----------------
+def cap_main(text):
+    return "\n".join(ln for ln in text.split("\n") if not ln.startswith("Link mua giảm 20%:"))
+
+
 def test_caption_auto_from_link_name():
     c = build_caption(DOC, category=None, categories=CATS, seed="p|2.12.1")
-    main, last = c.text.rsplit("\n", 1)
+    lines = c.text.split("\n")
+    main = "\n".join(lines[:1] + lines[2:])
     assert c.ok and c.source == "AUTO" and "Áo len Cardigan" in c.opening
-    assert last == f"Link mua giảm 20%: {URL}" == link_line(c.main_link)    # dòng CUỐI caption (chốt 09/12)
-    assert c.text.split("\n")[0] == c.opening and main.split("\n")[-1].startswith("#")   # sau hashtag
+    assert lines[1] == f"Link mua giảm 20%: {URL}" == link_line(c.main_link)    # dòng 2, ngay sau caption chính (chốt 11/12)
+    assert lines[0] == c.opening and lines[-1].startswith("#")                  # hashtag ở cuối
     assert "http" not in main and len(main) == c.length < 150 and len(tags(c.text)) == 6
 
 
@@ -44,8 +49,8 @@ def test_30_auto_captions_unique_short_6_tags_no_price():
         c = build_caption(DOC, category=None, categories=CATS, seed=f"page{i % 15}|2.12.{i // 15 + 1}",
                           used_openings=used)
         assert c.ok, c.message
-        assert c.length < 150 and len(c.text.rsplit("\n", 1)[0]) == c.length, (c.length, c.text)
-        assert c.text.endswith("\nLink mua giảm 20%: " + c.main_link)
+        assert c.length < 150 and len(cap_main(c.text)) == c.length, (c.length, c.text)
+        assert c.text.split("\n")[1] == "Link mua giảm 20%: " + c.main_link
         t = tags(c.text)
         assert len(t) == 6 and t[:3] == ["#ShopeeVN", "#ShopeeFinds", "#ShopeeHaul"], t
         assert not PRICE_WORDS.search(c.opening), c.opening
@@ -63,7 +68,7 @@ def test_openings_have_no_price_or_promo():
 def test_long_product_name_shortened():
     d = linkdoc.from_link("https://s.shopee.vn/LONG1", "Đầm " + "rất " * 30 + "dài")
     c = build_caption(d, category=None, categories=CATS, seed="s")
-    assert c.ok and c.length < 150 and c.text.endswith("\nLink mua giảm 20%: https://s.shopee.vn/LONG1")
+    assert c.ok and c.length < 150 and c.text.split("\n")[1] == "Link mua giảm 20%: https://s.shopee.vn/LONG1"
 
 
 def test_no_name_uses_generic_and_says_so():
@@ -79,21 +84,22 @@ def test_bad_hashtag_config():
 def test_comment_first_line_is_main_link():
     cm = build_comment(DOC)
     c = build_caption(DOC, category=None, categories=CATS, seed="p|2.12.1")
-    assert cm.split("\n", 1)[0] == c.text.rsplit("\n", 1)[-1] == f"Link mua giảm 20%: {URL}"   # comment: dòng đầu
+    assert cm.split("\n", 1)[0] == c.text.split("\n")[1] == f"Link mua giảm 20%: {URL}"   # comment: dòng đầu
     assert re.findall(r"https?://\S+", cm) == [URL, URL] and "Áo len Cardigan" in cm
 
 
 def test_link_label_last_line_in_caption_first_line_in_comment():
-    """Caption: dòng 'Link mua giảm 20%' ở CUỐI (bài cũ để ở đầu được chuyển xuống cuối lúc đăng).
-    Comment ghim: dòng đó vẫn ở ĐẦU."""
-    from app.caption import first_line_ok, last_line_ok, link_first, link_last
-    old = "Link mua giảm 20%: https://s.shopee.vn/Z\nSet đồ xinh\n👇 Đủ link ở bình luận\n#a #b"
-    new = link_last(old)
-    assert new == "Set đồ xinh\n👇 Đủ link ở bình luận\n#a #b\nLink mua giảm 20%: https://s.shopee.vn/Z"
-    assert link_last(new) == new and link_last("không có link") == "không có link"
-    assert link_first(new) == old
+    """Caption: dòng 'Link mua giảm 20%' ở dòng 2 (chốt 11/12/2026) - bài cũ để ở đầu / ở cuối được chuyển
+    về dòng 2 lúc đăng. Comment (cũ): dòng đó vẫn ở ĐẦU."""
+    from app.caption import first_line_ok, link_first, link_second, second_line_ok
+    want = "Set đồ xinh\nLink mua giảm 20%: https://s.shopee.vn/Z\n👇 Đủ link ở bình luận\n#a #b"
+    old_first = "Link mua giảm 20%: https://s.shopee.vn/Z\nSet đồ xinh\n👇 Đủ link ở bình luận\n#a #b"
+    old_last = "Set đồ xinh\n👇 Đủ link ở bình luận\n#a #b\nLink mua giảm 20%: https://s.shopee.vn/Z"
+    assert link_second(old_first) == want == link_second(old_last) == link_second(want)
+    assert link_second("không có link") == "không có link"
+    assert link_first(want) == old_first
     c = build_caption(DOC, category=None, categories=CATS, seed="p|2.12.1")
-    assert last_line_ok(c.text, c.main_link) and not first_line_ok(c.text, c.main_link)
+    assert second_line_ok(c.text, c.main_link) and not first_line_ok(c.text, c.main_link)
     assert first_line_ok(build_comment(DOC), c.main_link)
 
 

@@ -442,10 +442,12 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         _check_stop(job)
         # Checkpoint TRƯỚC khi gọi finish: từ đây Reel có thể đã lên Page.
         _set(job, POSTING, step="FINISH_SENT", msg="Gửi finish (đăng Reel)")
-        cap = caption_mod.link_last(job["caption"])   # dòng "Link mua giảm 20%" ở CUỐI caption (chốt 09/12/2026)
-        log.info("LINK_LABEL job=%s dòng cuối caption=%r - thẻ link KHÔNG đổi được tên thành 'Link mua giảm 20%%' "
+        cap = caption_mod.link_second(job["caption"])   # dòng "Link mua giảm 20%" ngay sau dòng đầu (chốt 11/12/2026)
+        cap = _long_link_caption(job, cap)               # s.shopee.vn -> link dài shopee.vn (Facebook không đọc link rút gọn)
+        log.info("LINK_LABEL job=%s dòng link caption=%r - thẻ link KHÔNG đổi được tên thành 'Link mua giảm 20%%' "
                  "(Graph API đăng Reel không có trường đặt tên thẻ, nút Tùy chỉnh chỉ có trên giao diện Facebook); "
-                 "chỉ có dòng chữ ở cuối caption + đầu comment", job["id"], cap.rsplit("\n", 1)[-1][:120])
+                 "chỉ có dòng chữ ngay sau dòng đầu caption", job["id"],
+                 next((ln for ln in cap.split("\n") if ln.startswith(caption_mod.LINK_LABEL)), "")[:120])
         meta.reels_finish(page_id, st["video_id"], token, version, cap, timeout,
                           ai_label=bool(s.get("ai_label_param", True)))
         _set(job, POSTING, step="FINISHED", msg="finish xong - Meta nhận đăng")
@@ -463,6 +465,24 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         shutil.rmtree(work, ignore_errors=True)  # không giữ clip trên máy (NFR-04)
 
     return _after_finish(job, s, token)
+
+
+def _long_link_caption(job: dict[str, Any], cap: str) -> str:
+    """Bài lưu link trước 11/12/2026 (hoặc lúc lưu chưa đổi được): đổi link rút gọn ở dòng link sang link dài.
+    Không đổi được thì giữ nguyên link cũ + ghi log, không chặn việc đăng."""
+    from . import shopee
+    for ln in cap.split("\n"):
+        if ln.startswith(caption_mod.LINK_LABEL + ":"):
+            old = ln.split(":", 1)[1].strip()
+            if not shopee.is_short(old):
+                return cap
+            new, note = shopee.long_link(old)
+            if new:
+                log.info("CAPTION_LONG_LINK job=%s page=%s code=%s %s", job["id"], job["page_folder"], job["code"], note)
+                return caption_mod.replace_link(cap, old, new)
+            log.warning("CAPTION_SHORT_LINK_KEPT job=%s page=%s code=%s %s", job["id"], job["page_folder"], job["code"], note)
+            return cap
+    return cap
 
 
 def _after_finish(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[str, Any]:

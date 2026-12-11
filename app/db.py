@@ -215,6 +215,9 @@ def connect() -> sqlite3.Connection:
             if "sets_json" not in lcols:  # dán nguyên đoạn Set 1/2/3 (09/12/2026)
                 conn.execute("ALTER TABLE post_links ADD COLUMN sets_json TEXT NOT NULL DEFAULT ''")
                 conn.commit()
+            if "caption_url" not in lcols:  # link dài shopee.vn cho caption (11/12/2026)
+                conn.execute("ALTER TABLE post_links ADD COLUMN caption_url TEXT NOT NULL DEFAULT ''")
+                conn.commit()
             if "manual_caption" not in lcols:  # caption sửa tay trong form Nhập link (09/12/2026)
                 conn.execute("ALTER TABLE post_links ADD COLUMN manual_caption TEXT NOT NULL DEFAULT ''")
                 conn.commit()
@@ -430,14 +433,14 @@ def get_link(page_folder: str, code: str) -> dict[str, Any] | None:
 
 
 def set_link(page_folder: str, code: str, url: str, product_name: str, full_name: str, name_note: str,
-             sets_json: str = "", manual_caption: str = "") -> None:
+             sets_json: str = "", manual_caption: str = "", caption_url: str = "") -> None:
     now = now_iso()
     _q("INSERT INTO post_links(page_folder, code, url, product_name, full_name, name_note, sets_json, manual_caption, "
-       "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page_folder, code) DO UPDATE SET "
+       "caption_url, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page_folder, code) DO UPDATE SET "
        "url=excluded.url, product_name=excluded.product_name, full_name=excluded.full_name, "
        "name_note=excluded.name_note, sets_json=excluded.sets_json, manual_caption=excluded.manual_caption, "
-       "updated_at=excluded.updated_at",
-       (page_folder, code, url, product_name, full_name, name_note, sets_json, manual_caption, now, now))
+       "caption_url=excluded.caption_url, updated_at=excluded.updated_at",
+       (page_folder, code, url, product_name, full_name, name_note, sets_json, manual_caption, caption_url, now, now))
 
 
 def delete_link(page_folder: str, code: str) -> None:
