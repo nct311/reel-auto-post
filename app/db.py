@@ -220,7 +220,8 @@ def connect() -> sqlite3.Connection:
                 conn.commit()
             bcols = {r[1] for r in conn.execute("PRAGMA table_info(botcake_packs)")}
             for c in ("flow_id", "keyword_id", "push_error", "filled_at",  # tự đẩy flow + keyword (10/12/2026)
-                      "flow_name", "keyword_phrases", "push_at"):
+                      "flow_name", "keyword_phrases", "push_at",
+                      "comment_cfg", "comment_cfg_at"):  # trả lời bình luận theo bài (11/12/2026)
                 if c not in bcols:
                     conn.execute(f"ALTER TABLE botcake_packs ADD COLUMN {c} TEXT")
                     conn.commit()
@@ -413,7 +414,7 @@ def upsert_pack_draft(page_folder: str, code: str, clip_id: str, status: str, dr
 
 def set_pack_status(page_folder: str, code: str, status: str, **fields: Any) -> None:
     allowed = {"exported_hash", "file_path", "exported_at", "manual_at", "flow_id", "keyword_id", "push_error",
-               "filled_at", "flow_name", "keyword_phrases", "push_at"}
+               "filled_at", "flow_name", "keyword_phrases", "push_at", "comment_cfg", "comment_cfg_at"}
     sets, args = ["status=?", "updated_at=?"], [status, now_iso()]
     for k, v in fields.items():
         if k in allowed:

@@ -81,6 +81,13 @@
   .pill.dry{background:var(--blue-soft);color:var(--blue)}
   /* 1 hàng tổng quan */
   .card.today{padding:12px 16px}
+  .card.liveC{padding:10px 16px;border-left:4px solid var(--blue)}
+  .liveR{display:flex;gap:10px;align-items:baseline;padding:5px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+  .liveR:first-of-type{border-top:0}
+  .liveR .lw{font-weight:600;min-width:220px} .liveR .lt{flex:1;min-width:240px}
+  .liveR.k-run .lt{color:var(--blue)} .liveR.k-ok .lt{color:var(--green)} .liveR.k-fail .lt{color:var(--red)} .liveR.k-wait .lt{color:var(--sub)}
+  .liveDot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--blue);margin-right:6px;animation:lp 1s infinite alternate}
+  @keyframes lp{from{opacity:.25}to{opacity:1}}
   .stats3{display:flex;gap:10px}
   .stats3 .stat{box-shadow:none;background:var(--bg);padding:8px 16px;min-width:120px;display:flex;align-items:baseline;gap:8px}
   .stats3 .stat b{display:inline;font-size:22px}
@@ -217,6 +224,9 @@
   <div id="updBanner" class="card hidden" style="border-left:4px solid var(--blue)"></div>
   <div id="staleBanner" class="card hidden" style="border-left:4px solid var(--red)"><b>App đang chạy bản code cũ.</b> Code vừa được sửa nhưng app chưa nạp lại - các lần bấm Thử lại vẫn chạy bản cũ. <button class="btn-primary" id="btnRestart" style="margin-left:8px">Khởi động lại app</button></div>
   <div id="recoveryBanner" class="card hidden" style="border-left:4px solid var(--red)"></div>
+
+  <!-- Đang đăng: mọi luồng đang đăng / chờ lượt / vừa xong - luôn ở đầu mọi màn (11/12/2026) -->
+  <div class="card liveC hidden" id="liveCard"><div class="row" style="justify-content:space-between"><b id="liveHead">Đang đăng</b><span class="small muted">luồng đã xong / lỗi còn hiện 15 phút - đủ ở Bài hôm nay</span></div><div id="liveRows"></div></div>
 
   <!-- Tổng quan: luôn ở đầu mọi màn - 3 số + bài cần xử lý (chỉ hiện khi có lỗi thật) -->
   <div class="card today" id="todayCard">
@@ -370,8 +380,8 @@ Set 2:
     <div class="card" data-fold="jobs">
       <div class="fh"><h2>Bài hôm nay <span class="cnt" id="jobInfo"></span></h2></div>
       <div class="fb"><div class="scroll"><table class="jobT" id="tJobs">
-        <thead><tr><th>Giờ</th><th>Page</th><th>Mã</th><th>Trạng thái</th><th>post_id</th><th></th></tr></thead>
-        <tbody id="jobRows"><tr><td colspan="6" class="muted">Chưa có bài nào.</td></tr></tbody>
+        <thead><tr><th>Giờ đăng</th><th>Page</th><th>Mã</th><th>Clip</th><th>Trạng thái</th><th>Link Reel / post_id</th><th></th></tr></thead>
+        <tbody id="jobRows"><tr><td colspan="7" class="muted">Chưa có bài nào.</td></tr></tbody>
       </table></div></div>
     </div>
   </section>
@@ -961,10 +971,72 @@ function bcText(b){ return b ? b.text : 'Chưa đẩy Botcake'; }
 function bcLine(j){
   if(!POSTED_ST.includes(j.status)) return '';
   const b = j.botcake || {result:'none', text:'Chưa đẩy Botcake'};
-  return `<div class="small" style="color:var(${b.result==='ok'?'--green':b.result==='fail'?'--red':'--sub'})">${esc(b.text)}</div>`;
+  const c = b.comment;
+  return `<div class="small" style="color:var(${b.result==='ok'?'--green':b.result==='fail'?'--red':b.result==='running'?'--blue':'--sub'})">${esc(b.text)}</div>`
+    + (c ? `<div class="small" style="color:var(${c.done?'--green':'--red'})">${c.done?'✓':'⚠'} ${esc(c.text)}</div>` : '');
+}
+// Botcake API không có lệnh cấu hình Bình luận › Bài viết cụ thể -> hướng dẫn cấu hình tay (không giả vờ đã làm)
+function cmGuide(j){
+  const b = j.botcake || {}, c = b.comment || {};
+  const link = (j.reel_check||'').match(/https?:\/\/\S+/);
+  const post = link ? link[0] : (j.post_id ? 'https://www.facebook.com/' + j.post_id : '');
+  dlg(`<h2>Cấu hình tay: trả lời bình luận ${esc(j.code)} - ${esc(j.page_name)}</h2>
+    <p class="small" style="color:var(--red)">Botcake API (tài liệu developers.botcake.io) không có lệnh cấu hình Bình luận › Bài viết cụ thể, nên tool chưa làm được bước này - cần làm tay 1 lần cho bài này.</p>
+    <ol class="small" style="line-height:1.7;padding-left:18px">
+      <li>Vào Botcake, chọn Page <b>${esc(j.page_name)}</b> › <b>Bình luận</b> › <b>Bài viết cụ thể</b> › thêm bài viết.</li>
+      <li>Chọn bài: ${post ? `<a href="${esc(post)}" target="_blank" rel="noopener">${esc(post)}</a>` : esc(j.post_id||'')} (post_id <code>${esc(j.post_id||'')}</code>).</li>
+      <li>Trả lời <b>tất cả bình luận</b> (không lọc theo từ khóa).</li>
+      <li>Trả lời công khai dưới bình luận: <code id="cmReply">${esc(c.reply||'')}</code> <button class="btn-secondary" id="cmCopy">Chép</button></li>
+      <li>Nhắn tin riêng cho người bình luận: chọn flow <b>${esc(b.flow_name || '(chưa có - bấm Đẩy Botcake trước)')}</b>${b.flow_id?` (flow_id ${esc(b.flow_id)})`:''} - flow này tool đã tạo, chứa đủ ❤️ SET + 👉 link đã nhập cho bài.</li>
+      <li>Lưu và bật. Xong bấm <b>Đã cấu hình tay</b> bên dưới để Lịch sử ghi lại.</li>
+    </ol>
+    <p class="small muted">Tên mục trong Botcake có thể khác đôi chút theo phiên bản giao diện. Muốn tin nhắn mở đầu bằng tên khách: trong Botcake mở flow trên và chèn biến tên khách ở đầu (API không có cách chèn biến này).</p>`,
+    [{label:'Đóng'}, {label: c.done ? 'Bỏ đánh dấu' : 'Đã cấu hình tay', cls:'btn-primary', fn: btn => busy(btn, async () => {
+      const r = await api('/api/botcake/comment-done', {method:'POST', body: JSON.stringify({page: j.page_folder, code: j.code, done: !c.done})});
+      toast(r.message); closeDlg(); histReload(); loadJobs();
+    })}]);
+  const cp = $('#cmCopy'); if(cp) cp.onclick = () => { navigator.clipboard.writeText(c.reply||''); toast('Đã chép câu trả lời'); };
+}
+// Khối "Đã lưu link": theo đúng trạng thái bài (Đăng ngay chỉ khi chưa có bài đang đăng / đã đăng)
+let lastJobs = [];
+function lkSavedRender(){
+  const box = $('#lkSavedAct'); if(!box) return;
+  const f = box.dataset.f, c = box.dataset.c;
+  const j = lastJobs.find(x => x.page_folder === f && x.code === c && x.status !== 'CANCELLED');
+  let html;
+  if(j && (POSTED_ST.includes(j.status) || j.status === 'SIMULATED')){
+    const b = j.botcake;
+    html = `<span class="badge b-green">${esc(j.label)}</span> <span class="small">lúc ${esc((j.posted_at||j.updated_at).slice(11,16))}</span>`
+      + (j.reel_url ? ` · <a class="small" href="${esc(j.reel_url)}" target="_blank" rel="noopener">Mở Reel ↗</a>` : '')
+      + (b ? `<div class="small" style="color:var(${b.result==='ok'?'--green':b.result==='fail'?'--red':b.result==='running'?'--blue':'--sub'})">${esc(b.text)}</div>` : '');
+  } else if(j && ['POSTING','QUEUED','RETRY_WAIT','NEEDS_CHECK'].includes(j.status) && (j.status==='POSTING' || j.status==='NEEDS_CHECK' || (liveById[j.id]))){
+    html = `<span class="badge ${JB[j.status]||'b-blue'}">${esc(j.label)}</span> <span class="small" style="color:var(--blue)">${esc(liveById[j.id] ? liveById[j.id].text : '')}</span>`;
+  } else if(box.dataset.cap === '1'){
+    html = (j && j.status === 'FAILED' ? `<div class="small" style="color:var(--red)">✗ Lần trước lỗi: ${esc(j.error_message||'')}</div>` : '')
+      + `<button class="btn-primary" id="lkSavedNow">Đăng ngay</button> <span class="small muted">đăng bài này luôn, không chờ giờ hẹn</span>`;
+  } else html = '';
+  if(box._h === html) return;
+  box._h = html; box.innerHTML = html;
+  const btn = $('#lkSavedNow'); if(btn) btn.onclick = () => lkPostNow(btn, f, c);
 }
 const openJobs = new Set();
-let jobTimer = null;
+let jobTimer = null, liveById = {}, liveFast = null;
+// Đang đăng: mỗi luồng 1 dòng - clip, Page, mã bài, bước hiện tại (tải lên / xử lý / đã đăng / lỗi)
+function renderLive(rows){
+  liveById = Object.fromEntries(rows.map(r => [r.id, r]));
+  const card = $('#liveCard'), active = rows.filter(r => r.kind==='run' || r.kind==='wait');
+  card.classList.toggle('hidden', !rows.length);
+  const run = rows.find(r => r.kind==='run');
+  $('#liveHead').innerHTML = run ? `<span class="liveDot"></span>Đang đăng: ${esc(run.code)} - ${esc(run.page_name)}` + (active.length>1 ? ` <span class="muted small">(+${active.length-1} luồng chờ lượt)</span>` : '')
+    : active.length ? `Đang chờ đăng: ${active.length} luồng` : 'Vừa đăng xong';
+  setHTML($('#liveRows'), rows.map(r => `<div class="liveR k-${r.kind}">
+    <span class="lw">${r.kind==='run'?'<span class="liveDot"></span>':r.kind==='ok'?'✓ ':r.kind==='fail'?'✗ ':'⏳ '}${esc(r.code)} - ${esc(r.page_name)}</span>
+    <span class="small muted">${esc(r.clip||'')}</span>
+    <span class="lt small">${esc(r.text)}${r.posted_at?` · lúc ${esc(r.posted_at.slice(11,16))}`:''}</span>
+    ${r.reel_url?`<a class="small" href="${esc(r.reel_url)}" target="_blank" rel="noopener">Mở Reel ↗</a>`:''}</div>`).join(''));
+  // còn luồng chạy / chờ -> làm mới 2 giây một lần cho tới khi xong hết
+  clearTimeout(liveFast); if(active.length) liveFast = setTimeout(loadJobs, 2000);
+}
 async function loadJobs(){
   let v; try { v = await api('/api/jobs'); } catch(e){ return; }
   const stopBtn = $('#btnStop');
@@ -976,6 +1048,7 @@ async function loadJobs(){
   Object.entries(v.token_problems).forEach(([pg,m]) => w.push(`<div class="small" style="color:var(--red)">✗ ${esc(m)}</div>`));
   Object.entries(v.paused_pages).forEach(([pg,u]) => w.push(`<div class="small" style="color:var(--red)">⏸ ${esc(pg)}: Meta giới hạn tốc độ - tạm dừng tới ${esc(u.slice(11,16))}</div>`));
   setHTML($('#jobWarn'), w.length ? `<div style="margin-top:8px">${w.join('')}</div>` : '');
+  renderLive(v.live || []); lastJobs = v.jobs; lkSavedRender();
   // Bài hôm nay (đủ lịch sử ở màn Lịch sử)
   const live = v.jobs.filter(j => j.status!=='CANCELLED' && (!TODAY || j.run_at.startsWith(TODAY) || j.updated_at.startsWith(TODAY)));
   $('#jobInfo').textContent = `(${live.length} bài` + (v.next_real_post_at ? ` · Reel thật kế tiếp không trước ${v.next_real_post_at.slice(11,16)})` : ')');
@@ -983,13 +1056,16 @@ async function loadJobs(){
     const ev = j.events.map(e => `<div><span class="muted">${esc(e.at.slice(11))}</span> ${esc(e.message||e.status)}</div>`).join('');
     const extra = POSTED_ST.includes(j.status) ? `<div>${esc(bcText(j.botcake))} · ${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>` : '';
     const err = j.error_message ? `<div style="color:var(--red)">${esc(j.error_message)}</div>` : '';
-    return `<tr class="jr${openJobs.has(j.id)?' open':''}" data-jt="${j.id}"><td class="small nw">${['QUEUED','RETRY_WAIT'].includes(j.status)?esc(j.run_at.slice(11,16)):esc(j.updated_at.slice(11,16))}</td>
-      <td>${esc(j.page_name)}</td><td>${esc(j.code)}</td>
-      <td><span class="badge ${JB[j.status]||'b-grey'}">${esc(j.label)}</span>${j.error_message?`<div class="err1">${esc(j.error_message)}</div>`:''}
+    const lv = liveById[j.id];
+    const when = j.posted_at ? j.posted_at.slice(11,16) : ['QUEUED','RETRY_WAIT'].includes(j.status) ? 'hẹn ' + j.run_at.slice(11,16) : j.updated_at.slice(11,16);
+    const link = j.reel_url ? `<a href="${esc(j.reel_url)}" target="_blank" rel="noopener">Mở Reel ↗</a><div class="muted">${esc(j.post_id||'')}</div>` : esc(j.post_id||'');
+    return `<tr class="jr${openJobs.has(j.id)?' open':''}" data-jt="${j.id}"><td class="small nw">${esc(when)}</td>
+      <td>${esc(j.page_name)}</td><td>${esc(j.code)}</td><td class="small">${esc((j.clip_path||'').split('/').pop())}</td>
+      <td><span class="badge ${JB[j.status]||'b-grey'}">${esc(j.label)}</span>${lv && lv.kind!=='fail' && !POSTED_ST.includes(j.status) ? `<div class="small" style="color:var(--blue)">${esc(lv.text)}</div>` : ''}${j.error_message && !POSTED_ST.includes(j.status)?`<div class="err1">${esc(j.error_message)}</div>`:''}
         <div class="det">${err}${extra}${ev}</div></td>
-      <td class="small" style="word-break:break-all">${esc(j.post_id||'')}</td>
+      <td class="small" style="word-break:break-all">${link}</td>
       <td class="nw">${jobActions(j)}</td></tr>`;
-  }).join('') : '<tr><td colspan="6" class="muted">Hôm nay chưa có bài nào.</td></tr>');
+  }).join('') : '<tr><td colspan="7" class="muted">Hôm nay chưa có bài nào.</td></tr>');
   document.querySelectorAll('tr[data-jt]').forEach(tr => tr.onclick = e => { if(e.target.closest('button')) return;
     const id = tr.dataset.jt; openJobs.has(id) ? openJobs.delete(id) : openJobs.add(id); tr.classList.toggle('open'); });
   document.querySelectorAll('[data-ja]').forEach(b => b.onclick = () => {
@@ -1055,6 +1131,7 @@ function patchRows(tbody, items, keyOf, cellsOf, emptyHtml){
   });
   old.forEach(tr => tr.remove());
 }
+let histRowsData = [];
 let hPages = 1, histStamp = null, histBusy = false, histTimer = null, histPending = false;
 async function loadHistoryView(){
   await fillPageSelects();
@@ -1109,7 +1186,7 @@ function reelLine(j){
 async function loadHistory(){
   const q = new URLSearchParams({day_from:$('#hFrom').value, day_to:$('#hTo').value, page:$('#hPage').value, status:$('#hStatus').value,
     posted:$('#hPosted').checked?1:0, unposted:$('#hUnposted').checked?1:0, page_no:hPageNo});
-  const h = await api('/api/history?' + q);
+  const h = await api('/api/history?' + q); histRowsData = h.rows;
   hPageNo = h.page_no; hPages = h.pages;   // server đã kẹp số trang: không bao giờ "Trang 2/1"
   setHTML($('#hPageInfo'), `Trang ${h.page_no}/${h.pages} · ${h.total} bài`);
   setHTML($('#hCount'), `(${h.total})`);
@@ -1119,7 +1196,7 @@ async function loadHistory(){
     <td><span class="badge ${JB[j.status]||'b-grey'}">${esc(j.label)}</span>${j.error_message&&!POSTED_ST.includes(j.status)?`<div class="err1">${esc(j.error_message)}</div>`:''}${reelLine(j)}${bcLine(j)}
       <div class="det">${j.error_message?`<div style="color:var(--red)">${esc(j.error_message)}</div>`:''}${j.guide?`<div style="color:var(--green)">→ ${esc(j.guide)}</div>`:''}${j.error_code?`<div class="muted">Mã: ${esc(j.error_code)}</div>`:''}${POSTED_ST.includes(j.status)?`<div>${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>`:''}${j.botcake?`<div>Botcake: ${esc(j.botcake.text)}${j.botcake.flow_id?` · flow_id ${esc(j.botcake.flow_id)}`:''}${j.botcake.keyword_id?` · keyword_id ${esc(j.botcake.keyword_id)}`:''}${j.botcake.push_at?` · lúc ${esc(j.botcake.push_at)}`:''}</div>`:''}<div class="muted">Clip: ${esc(j.clip_name||'')} · giờ ${esc(j.run_at)}</div></div></td>
     <td class="small" style="word-break:break-all">${esc(j.post_id||'-')}</td>
-    <td class="nw">${j.botcake&&j.botcake.status!=='BOTCAKE_FILLED'?`<button class="btn-secondary" data-hbc="${esc(j.id)}" data-f="${esc(j.page_folder)}" data-c="${esc(j.code)}">Đẩy Botcake</button> `:''}${REPOST_ST.includes(j.status)?`<button class="btn-secondary" data-hre="${esc(j.id)}">Đăng lại</button> `:''}${DEL_BLOCK.includes(j.status)?'':`<button class="btn-secondary" data-hdel="${esc(j.id)}">Xóa</button>`}</td>`,
+    <td class="nw">${j.botcake&&j.botcake.comment?`<button class="${j.botcake.comment.done?'btn-secondary':'btn-primary'}" data-hcm="${esc(j.id)}">${j.botcake.comment.done?'Bình luận ✓':'Cấu hình bình luận'}</button> `:''}${j.botcake&&['fail','none'].includes(j.botcake.result)?`<button class="btn-secondary" data-hbc="${esc(j.id)}" data-f="${esc(j.page_folder)}" data-c="${esc(j.code)}" title="Tool tự đẩy ngay sau khi đăng - nút này chỉ để đẩy lại khi lỗi">${j.botcake.result==='fail'?'Đẩy lại Botcake':'Đẩy Botcake'}</button> `:''}${REPOST_ST.includes(j.status)?`<button class="btn-secondary" data-hre="${esc(j.id)}">Đăng lại</button> `:''}${DEL_BLOCK.includes(j.status)?'':`<button class="btn-secondary" data-hdel="${esc(j.id)}">Xóa</button>`}</td>`,
     '<tr><td colspan="6" class="muted">Không có bài nào khớp bộ lọc.</td></tr>');
 }
 const REPOST_ST = ['CANCELLED','FAILED'], DEL_BLOCK = ['QUEUED','POSTING','RETRY_WAIT'];
@@ -1127,6 +1204,8 @@ const histReload = () => { histStamp = null; return refreshHistory(true); };
 // 1 bộ lắng nghe cho cả bảng (dòng được vá lại không làm mất nút)
 $('#histRows').addEventListener('click', e => {
   const del = e.target.closest('[data-hdel]'), re = e.target.closest('[data-hre]'), hbc = e.target.closest('[data-hbc]');
+  const hcm = e.target.closest('[data-hcm]');
+  if(hcm){ const j = (histRowsData||[]).find(x => x.id === hcm.dataset.hcm); if(j) cmGuide(j); return; }
   if(hbc){
     busy(hbc, async () => {
       try { const r = await api('/api/botcake/push', {method:'POST', body: JSON.stringify({page: hbc.dataset.f, code: hbc.dataset.c})}); toast(r.message); }
@@ -1384,7 +1463,7 @@ function lkPostNow(btn, page_folder, code){
     const name = row ? row.page_name : page_folder;
     if(!confirm(`Đăng ngay ${code} lên ${name}?\nBài đăng luôn, không chờ giờ hẹn.`)) return;
     const res = await api('/api/schedule/post-now', {method:'POST', body: JSON.stringify({page_folder, code})});
-    toast(res.message); ok = true;
+    toast(res.message); ok = true; loadJobs();
     await loadLinks(); lkPollLeft = 25; lkPoll();
   }).then(() => { if(ok && btn.isConnected){ btn.disabled = true; btn.textContent = 'Đã gửi đăng ngay'; } });
 }
@@ -1404,12 +1483,12 @@ $('#lkSave').onclick = e => busy(e.target, async () => {
       <div class="row" style="justify-content:space-between;align-items:center">
         <div class="small" style="color:var(--green);font-weight:600">✓ ${esc(summary)}</div>
         <button class="btn-secondary" id="lkSavedToggle">Mở rộng</button></div>
-      ${r.caption_ok ? `<div style="margin-top:6px"><button class="btn-primary" id="lkSavedNow">Đăng ngay</button> <span class="small muted">đăng bài này luôn, không chờ giờ hẹn</span></div>` : ''}
+      <div id="lkSavedAct" style="margin-top:6px" data-f="${esc(r.page_folder)}" data-c="${esc(r.code)}" data-cap="${r.caption_ok?1:0}"></div>
       <div id="lkSavedBody" class="hidden" style="margin-top:6px"><div class="small">${esc(r.message)}</div>`
       + (r.warnings||[]).map(w => `<div class="small" style="color:var(--sub)">⚠ ${esc(w)}</div>`).join('') + lkPreview(r) + `</div></div>`;
     $('#lkSavedToggle').onclick = () => { const box = $('#lkSaved'), open = box.dataset.open !== '1';
       box.dataset.open = open ? '1' : '0'; $('#lkSavedBody').classList.toggle('hidden', !open); $('#lkSavedToggle').textContent = open ? 'Thu gọn' : 'Mở rộng'; };
-    if($('#lkSavedNow')) $('#lkSavedNow').onclick = () => lkPostNow($('#lkSavedNow'), r.page_folder, r.code);
+    lkSavedRender();
     $('#lkText').value = ''; lkCapAuto = ''; lkCapSet('', false); $('#lkCapLink').textContent = '';
     toast('Đã lưu link'); loadLinks(); histStamp = null; refreshHistory(true);
   } catch(err){ $('#lkResult').innerHTML = `<div class="small" style="color:var(--red)">✗ ${esc(err.message)}</div>`; throw err; }

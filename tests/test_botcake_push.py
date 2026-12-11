@@ -76,18 +76,38 @@ def test_1_build_content_from_set_links_only():
     set_link("9.12.2", SETS)
     c = bp.build(PAGE, "9.12.2", db.get_link(FOLDER, "9.12.2"))
     assert c["name"] == "Váy Dài Nữ NATTI DESIGNS 9.12.2", c["name"]
-    assert c["text"].splitlines() == ["Dạ link Váy Dài Nữ NATTI DESIGNS đây chị nhé:",
-                                      f"- Váy đỏ: {MAIN}", "- Áo đen: https://s.shopee.vn/B2"], c["text"]
+    assert c["cards"] == [f"❤️ SET 1:\n👉 Váy đỏ: {MAIN}\n👉 Áo đen: https://s.shopee.vn/B2"], c["cards"]
     assert c["button_url"] == MAIN and c["phrases"] == ["váy dài nữ natti designs", "váy đỏ"]
-    # quá 640 ký tự: mỗi link vẫn 1 dòng, không cắt giữa link, nhắc xem bình luận
+    # nhiều link: mỗi thẻ <= 640 ký tự, mỗi link nguyên 1 dòng, không cắt link, không chữ nhắc thêm
     many = [{"set_no": n, "links": [{"name": f"Sản phẩm số {n}-{i} rất dài dài dài", "url": f"https://s.shopee.vn/L{n}x{i}xxxxxxxx"}
                                     for i in range(8)]} for n in (1, 2, 3)]
     set_link("9.12.3", many)
     c = bp.build(PAGE, "9.12.3", db.get_link(FOLDER, "9.12.3"))
-    assert len(c["text"]) <= 640 and c["text"].endswith(bp.MORE_NOTE)
+    assert all(len(t) <= 640 for t in c["cards"]) and len(c["cards"]) <= 10 and bp.MORE_NOTE not in c["text"]
     urls = {lk["url"] for st in many for lk in st["links"]}
-    for ln in c["text"].splitlines()[1:-1]:
-        assert ln.startswith("Set ") or ln in urls, ln
+    got = [ln.split(": ", 1)[1] for ln in c["text"].splitlines() if ln.startswith("👉 ")]
+    assert sorted(got) == sorted(urls)
+
+
+def test_1b_message_format_three_sets_exactly_as_entered():
+    """Tin nhắn riêng = đúng Set link đã nhập: ❤️ SET n:, mỗi sản phẩm 1 dòng 👉 tên: link, giữ dòng Mẫu phải,
+    không giá, không chữ thừa, không lấy link nào ngoài dữ liệu đã nhập."""
+    sets = [{"set_no": 1, "links": [{"name": "Áo mẫu trái", "url": MAIN}, {"name": "Áo mẫu phải", "url": "https://s.shopee.vn/R1"}]},
+            {"set_no": 2, "links": [{"name": "Áo chấm bi", "url": "https://s.shopee.vn/S2a"}, {"name": "Mẫu phải", "url": "https://s.shopee.vn/S2b"}]},
+            {"set_no": 3, "links": [{"name": "Chân váy", "url": "https://s.shopee.vn/S3a"}, {"name": "Mẫu phải", "url": "https://s.shopee.vn/S3b"}]}]
+    set_link("9.12.20", sets)
+    c = bp.build(PAGE, "9.12.20", db.get_link(FOLDER, "9.12.20"))
+    assert c["cards"] == [
+        f"❤️ SET 1:\n👉 Áo mẫu trái: {MAIN}\n👉 Áo mẫu phải: https://s.shopee.vn/R1",
+        "❤️ SET 2:\n👉 Áo chấm bi: https://s.shopee.vn/S2a\n👉 Mẫu phải: https://s.shopee.vn/S2b",
+        "❤️ SET 3:\n👉 Chân váy: https://s.shopee.vn/S3a\n👉 Mẫu phải: https://s.shopee.vn/S3b"], c["cards"]
+    for bad in ("Dạ link", "giá", "Mua ngay", bp.MORE_NOTE, "₫", "000đ"):
+        assert bad not in c["text"], bad
+    ok_replies(); CALLS.clear()
+    assert bp.push(FOLDER, "9.12.20")["ok"]
+    body = json.loads(CALLS[0][3])
+    cards = body["blocks"][0]["cards"]
+    assert [x["text"] for x in cards] == c["cards"] and all("buttons" not in x for x in cards)   # không nút thừa
 
 
 def test_2_three_steps_then_filled():
@@ -145,6 +165,72 @@ def test_4_auto_only_after_real_post_and_page_switch():
     set_link("9.12.8", SETS)
     bp.auto_after_post({**job, "code": "9.12.8"}, {"dry_run": False})
     assert db.get_pack(FOLDER, "9.12.8")["status"] == bcm.PENDING
+
+
+def test_4b_comment_reply_not_faked():
+    """Botcake API không có lệnh cấu hình Bình luận › Bài viết cụ thể: không gọi endpoint tự chế,
+    Lịch sử báo rõ chưa làm được qua API; chủ shop bấm Đã cấu hình tay thì mới ghi đã cấu hình."""
+    spec_ops = ["/flows", "/keywords", "/keywords/9001/status"]
+    set_link("9.12.21", SETS); ok_replies(); CALLS.clear()
+    bp.auto_after_post({"id": "j9", "page_folder": FOLDER, "code": "9.12.21", "post_id": f"{PID}_21", "dry_run": 0},
+                       {"dry_run": False})
+    assert [c[1][len(BASE):] for c in CALLS] == spec_ops                     # không gọi thêm lệnh nào
+    cm = bp.status_for(FOLDER, "9.12.21")["comment"]
+    assert not cm["done"] and "CHƯA làm được qua API" in cm["text"] and cm["reply"] == bp.COMMENT_REPLY
+    assert db.get_pack(FOLDER, "9.12.21")["comment_cfg"] == bp.COMMENT_API_NOT_SUPPORTED
+    bp.mark_comment_done(FOLDER, "9.12.21")
+    cm = bp.status_for(FOLDER, "9.12.21")["comment"]
+    assert cm["done"] and "đã cấu hình tay" in cm["text"]
+    CALLS.clear()
+    bp.auto_after_post({"id": "j9", "page_folder": FOLDER, "code": "9.12.21", "post_id": f"{PID}_21", "dry_run": 0},
+                       {"dry_run": False})
+    assert bp.status_for(FOLDER, "9.12.21")["comment"]["done"]              # chạy lại không xóa đánh dấu tay
+    src = Path("app/botcake_api.py").read_text(encoding="utf-8").lower()
+    for made_up in ("post_private_repl", "comment_settings", "/comments", "/posts"):
+        assert made_up not in src, made_up
+    html = Path("app/static/index.html").read_text(encoding="utf-8")
+    assert "function cmGuide" in html and "data-hcm" in html and "/api/botcake/comment-done" in html
+
+
+def test_4c_auto_and_manual_at_same_time_no_duplicate():
+    """Lỗi thật 11/12 (11.12.2): tự đẩy sau khi đăng + bấm Đẩy Botcake cùng lúc -> 2 flow, 2 keyword.
+    Có khóa theo bài: chỉ 1 flow + 1 keyword; trong lúc đang đẩy Lịch sử báo Đang tự đẩy, không Chưa đẩy."""
+    import threading
+    import time
+    set_link("9.12.30", SETS); ok_replies(); CALLS.clear()
+    real, seen = api.urllib.request.urlopen, []
+
+    def slow(req, timeout=0):
+        time.sleep(0.3)
+        if not seen:
+            seen.append(bp.status_for(FOLDER, "9.12.30"))
+        return real(req, timeout)
+    api.urllib.request.urlopen = slow
+    try:
+        job = {"id": "j30", "page_folder": FOLDER, "code": "9.12.30", "post_id": f"{PID}_30", "dry_run": 0}
+        th = [threading.Thread(target=bp.auto_after_post, args=(job, {"dry_run": False})),
+              threading.Thread(target=bp.push, args=(FOLDER, "9.12.30"))]
+        for t in th:
+            t.start()
+        for t in th:
+            t.join()
+    finally:
+        api.urllib.request.urlopen = real
+    paths = [c[1][len(BASE):] for c in CALLS]
+    assert paths.count("/flows") == 1 and paths.count("/keywords") == 1, paths
+    assert seen and seen[0]["result"] == "running" and "Đang tự đẩy" in seen[0]["text"], seen
+    assert bp.status_for(FOLDER, "9.12.30")["result"] == "ok"
+
+
+def test_4d_push_runs_right_after_post_id_before_reel_check():
+    src = Path("app/publisher.py").read_text(encoding="utf-8")
+    i = src.index("def _after_finish")
+    body = src[i:src.index("def _verify_reel", i)]
+    assert body.index("botcake_push.auto_after_post(job, s)") < body.index("_verify_reel(job, s, token")
+    html = Path("app/static/index.html").read_text(encoding="utf-8")
+    assert "['fail','none'].includes(j.botcake.result)" in html and "Đẩy lại Botcake" in html
+    main = Path("app/main.py").read_text(encoding="utf-8")
+    assert "botcake_push.is_running(folder, code)" in main
 
 
 def test_5_publisher_and_ui_wired():

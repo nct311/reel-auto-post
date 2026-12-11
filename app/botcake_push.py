@@ -4,6 +4,11 @@ Sau khi Reel có post_id, 3 bước theo tài liệu OpenAPI (xem botcake_api.py
   1. create_flow        -> flow_id   (201)
   2. create_keyword     -> keyword_id (201, keyword tạo ra đang tắt)
   3. set_keyword_status -> bật keyword
+Tin nhắn (11/12/2026): mỗi Set 1 thẻ text "❤️ SET n:" + mỗi sản phẩm 1 dòng "👉 tên: link" đúng như đã nhập,
+không nút, không giá, không chữ thừa. Lấy từ link Set đã nhập trong tool (post_links), không lấy từ caption / comment.
+Trả lời bình luận theo bài (Bình luận › Bài viết cụ thể): tài liệu OpenAPI Botcake KHÔNG có lệnh cấu hình
+(keyword audience=comment chỉ đọc - keyword_read_only; rule không có sự kiện bình luận) -> không gọi API nào,
+Lịch sử báo "chưa làm được qua API" + hướng dẫn cấu hình tay; chủ shop bấm "Đã cấu hình tay" khi làm xong.
 Tiến độ lưu từng bước vào botcake_packs (flow_id, keyword_id) để chạy lại không tạo trùng flow/keyword.
 Lỗi bước nào: log BOTCAKE_PUSH_FAIL rõ Page + bước + mã lỗi, bài giữ "Chờ điền Botcake", không đánh dấu Đã điền.
 """
@@ -11,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import unicodedata
 from typing import Any
 
@@ -20,11 +26,30 @@ from . import config as cfg
 from . import db
 from .logs import log
 
-TEXT_MAX = 640          # tài liệu: text tối đa 640 ký tự khi có nút
+TEXT_MAX = 640          # tài liệu: text tối đa 640 ký tự khi có nút (không nút vẫn giữ 640 cho chắc)
+CARDS_MAX = 10          # tài liệu: 1 block tối đa 10 thẻ
 NAME_MAX = 100          # tên flow
 PHRASE_MAX = 100        # mỗi cụm từ khóa
 BUTTON_TITLE = "Mua ngay"
-MORE_NOTE = "Chị nhắn thêm để em gửi nốt link còn lại nha."
+MORE_NOTE = "Chị nhắn thêm để em gửi nốt link còn lại nha."   # (cũ, trước 11/12) không còn dùng
+COMMENT_REPLY = "Mình đã gửi đủ link vào inbox cho bạn rồi nhé ❤️"
+COMMENT_API_NOT_SUPPORTED = "API_NOT_SUPPORTED"
+COMMENT_MANUAL_DONE = "MANUAL_DONE"
+
+
+# Mỗi bài chỉ 1 lượt đẩy tại 1 thời điểm (tự đẩy sau khi đăng + bấm tay cùng lúc từng tạo 2 flow / 2 keyword - 11/12/2026)
+_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+_RUNNING: set[tuple[str, str]] = set()
+
+
+def _lock(folder: str, code: str) -> threading.Lock:
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault((folder, code), threading.Lock())
+
+
+def is_running(folder: str, code: str) -> bool:
+    return (folder, code) in _RUNNING
 
 
 def _clean(s: str) -> str:
@@ -57,44 +82,35 @@ def _sets(link: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def message_cards(link: dict[str, Any]) -> list[str]:
+    """Tin nhắn riêng gửi khách: mỗi Set 1 thẻ, đúng tên + link đã nhập (Set quá 640 ký tự thì tách thẻ, không cắt link)."""
+    cards: list[str] = []
+    for st in _sets(link):
+        cur = [f"❤️ SET {st['set_no'] or len(cards) + 1}:"]
+        for lk in st["links"]:
+            ln = f"👉 {lk['name']}: {lk['url']}" if lk["name"] else f"👉 {lk['url']}"
+            if len("\n".join([*cur, ln])) > TEXT_MAX and len(cur) > 1:
+                cards.append("\n".join(cur))
+                cur = []
+            cur.append(ln)
+        cards.append("\n".join(cur))
+    return cards
+
+
 def build(page: dict[str, Any], code: str, link: dict[str, Any]) -> dict[str, Any]:
     """Nội dung gửi Botcake, chỉ từ link Set đã dán cho bài đó (không có link nào khác)."""
     product = _clean(link.get("product_name") or "") or "sản phẩm"
     sets = _sets(link)
     main_url = (link.get("url") or "").strip() or (sets[0]["links"][0]["url"] if sets else "")
-    head = f"Dạ link {product} đây chị nhé:"
-    multi = len(sets) > 1
-
-    def lines(with_names: bool) -> list[str]:
-        out = []
-        for st in sets:
-            if multi:
-                out.append(f"Set {st['set_no']}:")
-            for lk in st["links"]:
-                out.append(f"- {lk['name']}: {lk['url']}" if with_names and lk["name"] else lk["url"])
-        return out
-
-    text = ""
-    for with_names in (True, False):
-        text = "\n".join([head, *lines(with_names)])
-        if len(text) <= TEXT_MAX:
-            break
-    else:  # vẫn quá dài: giữ các dòng vừa đủ + nhắc xem bình luận (mỗi link vẫn nguyên 1 dòng)
-        kept = [head]
-        for ln in lines(False):
-            if len("\n".join([*kept, ln, MORE_NOTE])) > TEXT_MAX:
-                break
-            kept.append(ln)
-        text = "\n".join([*kept, MORE_NOTE])
-
+    cards = message_cards(link)
     set_kw = next((lk["name"] for st in sets for lk in st["links"] if lk["name"]), "")
     phrases = []
     for ph in (product, set_kw):
         ph = _cut(ph.lower(), PHRASE_MAX)
         if ph and ph not in phrases and ph != "sản phẩm":
             phrases.append(ph)
-    return {"name": _cut(f"{product} {code}", NAME_MAX), "text": text, "button_url": main_url,
-            "phrases": phrases, "page_id": str(page.get("page_id") or "")}
+    return {"name": _cut(f"{product} {code}", NAME_MAX), "cards": cards, "text": "\n".join(cards),
+            "button_url": main_url, "phrases": phrases, "page_id": str(page.get("page_id") or "")}
 
 
 def _page(folder: str) -> dict[str, Any] | None:
@@ -119,7 +135,17 @@ def _fail(folder: str, page: dict[str, Any], code: str, step: str, e: api.Botcak
 
 
 def push(folder: str, code: str) -> dict[str, Any]:
-    """Đẩy 1 bài lên Botcake. Chạy lại an toàn: bước nào đã xong (có flow_id / keyword_id) thì bỏ qua."""
+    """Đẩy 1 bài lên Botcake. Chạy lại an toàn: bước nào đã xong (có flow_id / keyword_id) thì bỏ qua.
+    Khóa theo bài: lượt thứ 2 chờ lượt đầu xong rồi thấy Đã điền -> không tạo trùng flow / keyword."""
+    with _lock(folder, code):
+        _RUNNING.add((folder, code))
+        try:
+            return _push(folder, code)
+        finally:
+            _RUNNING.discard((folder, code))
+
+
+def _push(folder: str, code: str) -> dict[str, Any]:
     page = _page(folder)
     if not page:
         return {"ok": False, "error_code": "PAGE_NOT_FOUND", "message": "Không tìm thấy Page."}
@@ -136,6 +162,9 @@ def push(folder: str, code: str) -> dict[str, Any]:
         return {"ok": True, "status": bc.FILLED, "flow_id": row.get("flow_id"), "keyword_id": row.get("keyword_id"),
                 "message": "Bài đã điền Botcake rồi."}
     c = build(page, code, link)
+    if len(c["cards"]) > CARDS_MAX:
+        e = api.BotcakeError("TOO_MANY_LINKS", f"Tin nhắn cần {len(c['cards'])} thẻ, Botcake cho tối đa {CARDS_MAX} - bớt link.")
+        return _fail(folder, page, code, "chuẩn bị", e)
     if not c["phrases"] or not c["button_url"]:
         e = api.BotcakeError("NO_PHRASE_OR_LINK", "Thiếu tên sản phẩm hoặc link chính để tạo keyword.")
         return _fail(folder, page, code, "chuẩn bị", e)
@@ -143,7 +172,7 @@ def push(folder: str, code: str) -> dict[str, Any]:
     flow_id, keyword_id = row.get("flow_id") or "", row.get("keyword_id") or ""
     try:
         if not flow_id:
-            flow_id = api.create_flow(pid, token, c["name"], c["text"], BUTTON_TITLE, c["button_url"])
+            flow_id = api.create_flow(pid, token, c["name"], c["cards"])
             db.set_pack_status(folder, code, bc.PENDING, flow_id=flow_id)
             log.info("BOTCAKE_FLOW_CREATED page=%s code=%s flow_id=%s", page.get("page_name"), code, flow_id)
     except api.BotcakeError as e:
@@ -194,6 +223,12 @@ def auto_after_post(job: dict[str, Any], s: dict[str, Any]) -> None:
                         page.get("page_name") or job["page_folder"], page.get("page_id"), job["code"], r["error_code"])
         log.info("BOTCAKE_AUTO job=%s page=%s code=%s ok=%s %s", job.get("id"), page.get("page_name"),
                  job["code"], r["ok"], r.get("error_code") or "")
+        _ensure_row(job["page_folder"], job["code"])
+        if (db.get_pack(job["page_folder"], job["code"]) or {}).get("comment_cfg") != COMMENT_MANUAL_DONE:
+            db.set_pack_status(job["page_folder"], job["code"], db.get_pack(job["page_folder"], job["code"])["status"],
+                               comment_cfg=COMMENT_API_NOT_SUPPORTED)
+            log.warning("BOTCAKE_COMMENT_REPLY_NOT_IN_API page=%s code=%s post=%s - Botcake OpenAPI không có lệnh cấu hình "
+                        "Bình luận › Bài viết cụ thể; cần cấu hình tay", page.get("page_name"), job["code"], post_id)
     except Exception as e:  # Botcake lỗi không được làm hỏng bài đã đăng
         log.warning("BOTCAKE_AUTO_ERROR job=%s %s", job.get("id"), type(e).__name__)
 
@@ -206,8 +241,15 @@ def status_for(folder: str, code: str) -> dict[str, Any]:
            "flow_id": row.get("flow_id") or "", "keyword_id": row.get("keyword_id") or "",
            "flow_name": row.get("flow_name") or "", "phrases": row.get("keyword_phrases") or "",
            "push_at": row.get("push_at") or ""}
+    cfgd = row.get("comment_cfg") == COMMENT_MANUAL_DONE
+    out["comment"] = {"done": cfgd, "at": row.get("comment_cfg_at") or "", "reply": COMMENT_REPLY,
+                      "text": (f"Trả lời bình luận: đã cấu hình tay trong Botcake{' lúc ' + row['comment_cfg_at'][11:16] if row.get('comment_cfg_at') else ''}"
+                               if cfgd else "Trả lời bình luận: CHƯA làm được qua API (Botcake API không có lệnh cấu hình "
+                                            "Bình luận › Bài viết cụ thể) - cần cấu hình tay trong Botcake")}
     # dòng thông báo cho Lịch sử: không bao giờ im lặng
-    if st == bc.FILLED:
+    if is_running(folder, code) and st != bc.FILLED:
+        out["result"], out["text"] = "running", "Đang tự đẩy Botcake (tạo flow, keyword, bật keyword)…"
+    elif st == bc.FILLED:
         out["result"], out["text"] = "ok", (f"Đã đẩy Botcake thành công · flow \"{out['flow_name'] or out['flow_id']}\""
                                             f" · keyword \"{out['phrases'] or out['keyword_id']}\" đang bật")
     elif err:
@@ -216,3 +258,13 @@ def status_for(folder: str, code: str) -> dict[str, Any]:
     else:
         out["result"], out["text"] = "none", "Chưa đẩy Botcake"
     return out
+
+
+def mark_comment_done(folder: str, code: str, done: bool = True) -> dict[str, Any]:
+    """Chủ shop đã tự cấu hình Bình luận › Bài viết cụ thể trong Botcake (API không làm được)."""
+    row = _ensure_row(folder, code)
+    db.set_pack_status(folder, code, row.get("status") or bc.PENDING,
+                       comment_cfg=COMMENT_MANUAL_DONE if done else COMMENT_API_NOT_SUPPORTED,
+                       comment_cfg_at=db.now_iso() if done else None)
+    log.info("BOTCAKE_COMMENT_MANUAL page=%s code=%s done=%s", folder, code, done)
+    return {"ok": True, "message": "Đã ghi: trả lời bình luận đã cấu hình tay." if done else "Đã bỏ đánh dấu."}

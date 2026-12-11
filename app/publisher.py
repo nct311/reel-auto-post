@@ -16,6 +16,7 @@ và đăng ngay (bài test), vẫn giữ giãn cách 10-25 phút giữa 2 Reel t
 from __future__ import annotations
 
 import random
+import re
 import shutil
 import tempfile
 import threading
@@ -486,8 +487,9 @@ def _after_finish(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[st
     db.set_state("next_real_post_at", _fmt(_now() + timedelta(minutes=int(s.get("jitter_min", 10)))))
     log.info("REEL_POSTED job=%s page=%s code=%s post=%s", job["id"], job["page_folder"], job["code"], ref)
     job = _finalize_posted(job)
+    # có post_id -> tự đẩy Botcake NGAY (trước bước kiểm Reel 1-2 phút) để Lịch sử không treo "Chưa đẩy Botcake"
+    botcake_push.auto_after_post(job, s)
     _verify_reel(job, s, token, info if post_id else None)
-    botcake_push.auto_after_post(job, s)  # có post_id -> tự tạo flow + keyword Botcake ngay (mặc định bật)
     return job
 
 
@@ -714,6 +716,91 @@ def repost_job(job_id: str) -> dict[str, Any]:
             "message": f"Đã tạo bài mới để đăng lại {job['code']} - {page.get('page_name', '')}."}
 
 
+def reel_url(job: dict[str, Any]) -> str:
+    """Link Reel đã kiểm (REEL_OK <url> / permalink=...) - không có thì link theo post_id."""
+    rc = str(job.get("reel_check") or "")
+    m = re.search(r"https?://\S+", rc) or re.search(r"permalink=(/\S+)", rc)
+    if m:
+        u = m.group(1) if m.re.groups else m.group(0)
+        return ("https://www.facebook.com" + u) if u.startswith("/") else u
+    pid = str(job.get("post_id") or "")
+    return f"https://www.facebook.com/{pid}" if pid and not pid.startswith("video:") else ""
+
+
+# Bước đăng -> chữ hiện cho chủ shop (11/12/2026: luồng "Đang đăng" ở đầu trang)
+STEP_TEXT = {
+    "NEW": "Đang tải clip từ Drive về máy",
+    "DOWNLOADED": "Đã kiểm tra video · đang mở phiên tải lên Facebook",
+    "STARTED": "Đang tải clip lên Facebook",
+    "UPLOADED": "Tải lên xong · đang gửi lệnh đăng Reel",
+    "FINISH_SENT": "Đang gửi lệnh đăng Reel",
+    "FINISHED": "Facebook đang xử lý video · chờ post_id",
+}
+LIVE_KEEP_MIN = 15   # luồng đã xong / lỗi còn hiện ở đầu trang 15 phút
+FINAL_FAIL = (FAILED, NEEDS_CHECK, HELD)
+
+
+def _stage(j: dict[str, Any], now: str) -> tuple[str, str]:
+    """(kind, text): kind = wait | run | ok | fail."""
+    st, step = j["status"], j.get("step") or "NEW"
+    if st == POSTING:
+        return "run", STEP_TEXT.get(step, "Đang đăng")
+    if st == QUEUED:
+        if j["id"] != publisher.current and j["run_at"] <= now:
+            return "wait", "Chờ tới lượt - app đăng lần lượt từng clip"
+        return "wait", f"Chờ đăng lúc {j['run_at'][11:16]}"
+    if st == RETRY_WAIT:
+        why = j.get("error_message") or ""
+        last = next((e["message"] for e in reversed(j.get("events") or []) if e.get("message")), "")
+        return "wait", f"Chờ đăng lúc {j['run_at'][11:16]} · {why or last}".rstrip(" ·")
+    if st in POSTED_STATES:
+        if not j.get("reel_check"):
+            return "ok", f"Đã đăng xong · post_id {j.get('post_id') or '-'} · đang kiểm tra Reel công khai"
+        rc = str(j["reel_check"])
+        if rc.startswith("REEL_OK"):
+            return "ok", f"Đã đăng xong · post_id {j.get('post_id') or '-'} · Reel công khai, có trong tab Reels"
+        return "ok", f"Đã đăng · post_id {j.get('post_id') or '-'} · chưa xác nhận được Reel: {rc[:160]}"
+    if st == SIMULATED:
+        return "ok", "Đã mô phỏng (DRY_RUN) - không đăng thật"
+    if st == SKIPPED:
+        return "ok", "Bỏ qua - clip đã đăng trước đó"
+    return "fail", f"Lỗi{(' ' + j['error_code']) if j.get('error_code') else ''}: {j.get('error_message') or STATUS_LABEL.get(st, st)}"
+
+
+def posted_at(j: dict[str, Any]) -> str:
+    """Giờ Reel lên Page = lần đầu bài vào trạng thái Đã đăng (theo sự kiện của bài)."""
+    return next((e["at"] for e in (j.get("events") or []) if e.get("status") in POSTED_STATES), "")
+
+
+def live_streams(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mọi luồng đang đăng (đang chạy, đến giờ chờ lượt, chờ thử lại / giãn cách) + luồng vừa xong / lỗi
+    trong LIVE_KEEP_MIN phút. Mỗi luồng 1 dòng: clip, Page, mã bài, bước hiện tại."""
+    now_t = _now()
+    now, keep = _fmt(now_t), _fmt(now_t - timedelta(minutes=LIVE_KEEP_MIN))
+    out = []
+    for j in jobs:
+        st = j["status"]
+        ran = any(e.get("status") == POSTING for e in j.get("events") or [])
+        if st == POSTING or st == RETRY_WAIT or (st == QUEUED and j["run_at"] <= now):
+            pass
+        elif j["updated_at"] >= keep and (st in FINAL_FAIL or (ran and st in (*POSTED_STATES, SIMULATED, SKIPPED))):
+            pass
+        else:
+            continue
+        kind, text = _stage(j, now)
+        started = next((e["at"] for e in (j.get("events") or []) if e.get("status") == POSTING), "")
+        out.append({
+            "id": j["id"], "page_name": j["page_name"], "page_folder": j["page_folder"], "code": j["code"],
+            "clip": Path(str(j.get("clip_path") or "")).name, "status": st, "label": STATUS_LABEL.get(st, st),
+            "kind": kind, "text": text, "step": j.get("step"), "started_at": started,
+            "posted_at": posted_at(j),
+            "post_id": j.get("post_id") or "", "reel_url": reel_url(j) if kind == "ok" else "",
+        })
+    order = {"run": 0, "wait": 1, "fail": 2, "ok": 3}
+    out.sort(key=lambda r: (order[r["kind"]], r["started_at"] or "9", r["code"]))
+    return out
+
+
 def view() -> dict[str, Any]:
     jobs = db.list_jobs(limit=300)
     for j in jobs:
@@ -721,8 +808,11 @@ def view() -> dict[str, Any]:
         j["events"] = db.job_events(j["id"])
         if j["status"] in POSTED_STATES:
             j["botcake"] = botcake_push.status_for(j["page_folder"], j["code"])
+            j["reel_url"] = reel_url(j)
+            j["posted_at"] = posted_at(j)
     pages = cfg.load_pages()
     return {
+        "live": live_streams(jobs),
         "jobs": jobs,
         "stopped": is_stopped(),
         "current": publisher.current,

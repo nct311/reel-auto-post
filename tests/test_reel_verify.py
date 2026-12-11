@@ -138,7 +138,9 @@ def test_5_graph_error_never_breaks_posted_job():
 
 def test_6_wired_after_post_and_shown_in_history():
     src = Path("app/publisher.py").read_text(encoding="utf-8")
-    assert src.index("_verify_reel(job, s, token") < src.rindex("botcake_push.auto_after_post(job, s)")
+    body = src[src.index("def _after_finish"):src.index("def _verify_reel(")]
+    # 11/12/2026: đẩy Botcake ngay khi có post_id, rồi mới kiểm Reel (kiểm Reel có thể mất 1-2 phút)
+    assert body.index("botcake_push.auto_after_post(job, s)") < body.index("_verify_reel(job, s, token")
     assert "post_comment(" not in src and "first_comment(" not in src     # 10/12/2026: không đăng comment ghim
     html = Path("app/static/index.html").read_text(encoding="utf-8")
     assert "reelLine(j)" in html and "có trong tab Reels" in html

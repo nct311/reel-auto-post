@@ -388,10 +388,21 @@ def botcake_push_one(body: dict[str, Any] = Body(...)):
     folder, code = _pc(body)
     if not db.posted_job_for(folder, code):
         raise HTTPException(400, "Chỉ đẩy Botcake cho bài đã đăng thật (có post_id).")
+    if botcake_push.is_running(folder, code):
+        raise HTTPException(409, "Bài này đang tự đẩy Botcake - chờ vài giây, không cần bấm.")
     r = botcake_push.push(folder, code)
     if not r["ok"]:
         raise HTTPException(400, r["message"])
     return r
+
+
+@app.post("/api/botcake/comment-done")
+def botcake_comment_done(body: dict[str, Any] = Body(...)):
+    """Chủ shop bấm "Đã cấu hình tay" sau khi tự cài Bình luận › Bài viết cụ thể trong Botcake."""
+    folder, code = _pc(body)
+    if not db.posted_job_for(folder, code):
+        raise HTTPException(400, "Chỉ đánh dấu cho bài đã đăng thật.")
+    return botcake_push.mark_comment_done(folder, code, bool(body.get("done", True)))
 
 
 @app.get("/api/botcake/file")

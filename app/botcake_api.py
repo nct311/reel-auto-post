@@ -175,15 +175,22 @@ def _data(j: dict[str, Any]) -> dict[str, Any]:
     return d if isinstance(d, dict) else {}
 
 
-def create_flow(page_id: str, token: str, name: str, text: str, button_title: str, button_url: str) -> str:
-    """create_flow: 1 block, 1 thẻ text + nút url. Không gửi send_method. Chỉ 201 mới là thành công.
+def create_flow(page_id: str, token: str, name: str, text: str | list[str], button_title: str = "",
+                button_url: str = "") -> str:
+    """create_flow: 1 block, 1-10 thẻ text (tài liệu: tối đa 10 thẻ), nút url chỉ khi truyền vào.
+    Không gửi send_method. Chỉ 201 mới là thành công.
     Tài liệu: security pageToken + userToken -> gửi cả key Page và user-access-token."""
+    texts = [text] if isinstance(text, str) else list(text)
+    if not 1 <= len(texts) <= 10:
+        raise BotcakeError("flow_invalid", f"Flow cần 1-10 thẻ text (đang có {len(texts)}).")
     user = user_token_for(page_id)
     if not user:
         raise BotcakeError("user_token_required", "Page này chưa có User token Botcake - vào Quản lý Page › Page này, "
                                                   "dán User token (tài khoản Botcake là thành viên Page) rồi bấm Đẩy Botcake lại.")
-    body = {"name": name, "blocks": [{"cards": [{"type": "text", "text": text, "buttons": [
-        {"type": "url", "title": button_title, "url": button_url}]}]}]}
+    cards: list[dict[str, Any]] = [{"type": "text", "text": t} for t in texts]
+    if button_url:
+        cards[-1]["buttons"] = [{"type": "url", "title": button_title, "url": button_url}]
+    body = {"name": name, "blocks": [{"cards": cards}]}
     j = _request("POST", page_id, "flows", token, body, expect=(201,), user=user)
     fid = _data(j).get("flow_id")
     if fid in (None, ""):
