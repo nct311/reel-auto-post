@@ -935,7 +935,12 @@ $('#pmBrCkSave').onclick = e => busy(e.target, async () => {
 });
 // cửa sổ đăng nhập: ở yên tới khi chủ shop tự đóng / bấm "Đã đăng nhập xong"; lỗi mở hiện ngay cạnh nút
 let pmBrPoll = null;
-function pmBrLoginMsg(ok, text){ $('#pmBrLoginMsg').innerHTML = text ? `<span style="color:var(${ok ? '--sub' : '--red'})">${ok ? '' : '✗ '}${esc(text)}</span>` : ''; }
+const BRSTATE = {challenge: ['b-yellow', 'Đang chờ xác minh tài khoản'], logged: ['b-green', 'Via đã đăng nhập Facebook'], login: ['b-grey', 'Chưa đăng nhập']};
+function pmBrLoginMsg(ok, text, state){
+  const b = BRSTATE[state];
+  $('#pmBrLoginMsg').innerHTML = text ? (b ? `<span class="badge ${b[0]}">${b[1]}</span> ` : '')
+    + `<span style="color:var(${ok ? '--sub' : '--red'})">${ok ? '' : '✗ '}${esc(text)}</span>` : '';
+}
 function pmBrWatch(){
   clearInterval(pmBrPoll);
   pmBrPoll = setInterval(async () => {
@@ -943,7 +948,7 @@ function pmBrWatch(){
     try {
       const st = await api('/api/browser/status?page=' + encodeURIComponent(pmFolder));
       $('#pmBrDone').classList.toggle('hidden', !st.open);
-      pmBrLoginMsg(true, st.message); pmBrStatus();
+      pmBrLoginMsg(true, st.message, st.open ? st.state : (st.logged_in_at ? 'logged' : '')); pmBrStatus();
       if(!st.open) clearInterval(pmBrPoll);
     } catch(e){ clearInterval(pmBrPoll); }
   }, 3000);

@@ -1,7 +1,7 @@
 {
   "name": "reels-auto-poster",
   "productName": "Reels Auto Poster",
-  "version": "0.9.7",
+  "version": "0.9.8",
   "description": "Reels Auto Poster - cửa sổ desktop",
   "main": "main.js",
   "private": true,

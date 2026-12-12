@@ -34,6 +34,13 @@ DONE_RE = re.compile(r"đã đăng|đã được đăng|đã chia sẻ|đang đ�
                      r"published|shared", re.I)
 CHECK_RE = re.compile(r"checkpoint|captcha|xác minh danh tính|xác nhận danh tính|confirm your identity|"
                       r"security check|kiểm tra bảo mật", re.I)
+# Thử thách xác minh của Facebook (chọn hình / mã 2 bước / xác nhận danh tính): tool CHỈ nhận ra để dừng và chờ
+# chủ shop tự làm trên cửa sổ Chrome - không giải hộ, không nhập mã, không bấm Xác nhận hộ.
+CHALLENGE_URL_RE = re.compile(r"checkpoint|two_step_verification|two_factor|/authentication|captcha|"
+                              r"login/identify|/recover|confirmemail|login_approvals", re.I)
+CHALLENGE_TEXT_RE = re.compile(r"chọn tất cả hình ảnh|select all images|mã xác thực|mã đăng nhập|"
+                               r"xác thực 2 yếu tố|xác thực hai yếu tố|two-factor|authentication code|"
+                               r"kiểm tra thông báo|check your notifications|phê duyệt đăng nhập|approve (this )?login", re.I)
 DEFAULT_URL = "https://business.facebook.com/latest/reels_composer/?asset_id={page_id}"
 # 13/12/2026: biểu ngữ sản phẩm (liên kết tiếp thị) - theo đúng chữ chủ shop thấy trên giao diện Facebook.
 # Giao diện chưa kiểm chứng bằng tool -> mỗi bước chụp ảnh; không thấy đúng chữ thì báo lỗi, không bấm bừa.
@@ -113,6 +120,7 @@ def _shots_dir(job_id: str) -> Path:
 # ---------------- mở trình duyệt (tách ra để test thay bằng trình duyệt giả) ----------------
 PROFILE_LOCKED = "BROWSER_PROFILE_LOCKED"
 LOGIN_URL = "https://www.facebook.com/"
+FB_PAGE_RE = re.compile(r"^https://([a-z0-9-]+\.)*facebook\.com/", re.I)   # chỉ kết luận khi tab đã ở facebook.com
 
 
 def bundled_browsers() -> Path | None:
@@ -181,8 +189,83 @@ def login_status(via_id: str) -> dict[str, Any]:
     st = _login.get(via_id) or {}
     saved = db.get_state(f"browser_login:{via_id}")
     return {"open": bool(st.get("open")), "logged_in_at": saved or "", "message": st.get("message", ""),
-            "window_logged": bool(st.get("logged")),
+            "window_logged": bool(st.get("logged")), "state": st.get("state", ""),
             "method": db.get_state(f"browser_login_method:{via_id}") or ""}
+
+
+WAIT_VERIFY = ("Đang chờ xác minh tài khoản: Facebook yêu cầu xác minh (chọn hình / mã 2 bước / xác nhận danh tính). "
+               "Tự làm trên cửa sổ Chrome - tool không giải hộ, không nhập mã, không bấm Xác nhận hộ. Xong tool tự nhận ra.")
+
+
+def _window_state(ctx: Any) -> tuple[str, str]:
+    """('challenge' | 'login' | 'logged' | 'loading', c_user). Thử thách xác minh được ưu tiên: Facebook có thể đặt
+    cookie c_user trước khi xác minh xong, nên thấy c_user mà còn ở trang xác minh thì CHƯA tính là đăng nhập."""
+    pages = list(ctx.pages)
+    if not pages:                 # cửa sổ đã đóng: không kết luận gì thêm
+        return "closed", ""
+    for pg in pages:
+        try:
+            url = pg.url or ""
+        except Exception:
+            url = ""
+        if CHALLENGE_URL_RE.search(url) or CHECK_RE.search(url):
+            return "challenge", ""
+        body = _body_text(pg)[:6000] if pg is pages[-1] else ""
+        if body and (CHALLENGE_TEXT_RE.search(body) or CHECK_RE.search(body)):
+            return "challenge", ""
+    uid = next((str(c.get("value") or "") for c in ctx.cookies("https://www.facebook.com") if c.get("name") == "c_user"), "")
+    main = pages[-1]
+    try:
+        murl = main.url or ""
+    except Exception:
+        murl = ""
+    if not FB_PAGE_RE.search(murl):   # tab trống / đang tải: chưa kết luận (cookie c_user có thể đã có từ trước)
+        return "loading", ""
+    try:
+        on_login = "login" in murl or bool(_visible(main.locator("input[name=pass]")))
+    except Exception:
+        on_login = False
+    if uid and not on_login:
+        return "logged", uid
+    return ("login" if on_login else "loading"), ""
+
+
+def _uid_warning(via_id: str, uid: str) -> str:
+    """1 via = 1 hồ sơ = 1 tài khoản: cảnh báo khi hồ sơ này đổi tài khoản, hoặc via khác đang dùng cùng tài khoản."""
+    if not uid:
+        return ""
+    old = db.get_state(f"browser_uid:{via_id}") or ""
+    if old and old != uid:
+        return " ⚠ Hồ sơ của via này trước đây đăng nhập tài khoản Facebook khác - kiểm tra đúng via chưa."
+    try:
+        from . import auth
+        for v in auth.load_vias():
+            if v.get("id") != via_id and db.get_state(f"browser_uid:{v.get('id')}") == uid:
+                return f" ⚠ Via {v.get('name')} cũng đang đăng nhập cùng tài khoản Facebook này - mỗi via nên là 1 tài khoản riêng."
+    except Exception:
+        pass
+    return ""
+
+
+def _keep_session(ctx: Any) -> None:
+    """Cookie đăng nhập không ghi hạn sẽ mất khi đóng Chrome: đặt lại hạn SESSION_DAYS cho chúng (giá trị giữ nguyên,
+    chỉ nằm trong hồ sơ của via)."""
+    now = time.time()
+    fix = [{**c, "expires": now + SESSION_DAYS * 86400} for c in ctx.cookies("https://www.facebook.com")
+           if c.get("name") in ("c_user", "xs", "fr", "datr", "sb") and (c.get("expires") in (None, -1) or c.get("expires", 0) < 0)]
+    if fix:
+        ctx.add_cookies(fix)
+
+
+def _session_saved(pw: Any, via_id: str) -> bool:
+    try:
+        ctx2 = _launch(pw, via_id, headless=True)
+        try:
+            return any(c.get("name") == "c_user" for c in ctx2.cookies("https://www.facebook.com"))
+        finally:
+            ctx2.close()
+    except Exception:
+        return False
 
 
 def open_login(via_id: str, wait_sec: float = 45) -> dict[str, Any]:
@@ -200,13 +283,26 @@ def open_login(via_id: str, wait_sec: float = 45) -> dict[str, Any]:
     st = _login[via_id] = {"open": True, "done": False, "message": "Đang mở trình duyệt..."}
 
     def seen_login(ctx: Any) -> None:
-        if any(c.get("name") == "c_user" for c in ctx.cookies("https://www.facebook.com")):
-            if not db.get_state(f"browser_login:{via_id}") or st.get("logged") is not True:
+        """Đọc trạng thái cửa sổ (chỉ đọc địa chỉ trang, chữ đang hiện và cookie - không bấm / gõ gì)."""
+        state, uid = _window_state(ctx)
+        if state == "closed":
+            return
+        if state != st.get("state"):
+            log.info("BROWSER_LOGIN_STATE via=%s state=%s", via_id, state)
+        if state == "challenge":
+            st["message"] = WAIT_VERIFY
+        elif state == "logged":
+            if st.get("logged") is not True or st.get("uid") != uid:   # chỉ ghi khi vừa đổi trạng thái
                 log.info("BROWSER_LOGIN_OK via=%s", via_id)
-            st["logged"] = True
-            db.set_state(f"browser_login:{via_id}", db.now_iso())
-            db.set_state(f"browser_login_method:{via_id}", "window")
-            st["message"] = "Đã đăng nhập Facebook - bấm \"Đã đăng nhập xong\" hoặc tự đóng cửa sổ."
+                st["message"] = "Via đã đăng nhập Facebook - bấm \"Đã đăng nhập xong\" (hoặc tự đóng cửa sổ) để lưu phiên." \
+                                + _uid_warning(via_id, uid)
+                st["logged"] = True
+                st["uid"] = uid
+                db.set_state(f"browser_login_method:{via_id}", "window")
+                db.set_state(f"browser_login:{via_id}", db.now_iso())
+        elif state == "login":
+            st["message"] = "Chưa đăng nhập - tự nhập tài khoản Facebook của via trong cửa sổ Chrome (tool không gõ mật khẩu)."
+        st["state"] = state            # đặt sau cùng: lúc báo "logged" thì phiên đã ghi xong
 
     def run() -> None:
         try:
@@ -224,6 +320,11 @@ def open_login(via_id: str, wait_sec: float = 45) -> dict[str, Any]:
                 ready.set()
                 try:
                     page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                    for extra in list(ctx.pages)[1:]:     # chỉ 1 tab (hồ sơ có thể mở lại tab cũ)
+                        try:
+                            extra.close()
+                        except Exception:
+                            pass
                     try:
                         page.bring_to_front()
                     except Exception:
@@ -244,6 +345,8 @@ def open_login(via_id: str, wait_sec: float = 45) -> dict[str, Any]:
                         time.sleep(2)
                     try:
                         seen_login(ctx)                # lần cuối trước khi đóng
+                        if st.get("logged"):
+                            _keep_session(ctx)         # cookie phiên -> có hạn, để đóng Chrome không mất đăng nhập
                     except Exception:
                         pass
                 finally:
@@ -251,6 +354,10 @@ def open_login(via_id: str, wait_sec: float = 45) -> dict[str, Any]:
                         ctx.close()                    # phiên đăng nhập nằm lại trong hồ sơ của via
                     except Exception:
                         pass
+                if st.get("logged"):                   # mở lại hồ sơ (không hiện cửa sổ, chỉ đọc cookie) xem phiên còn
+                    st["saved"] = _session_saved(pw, via_id)
+                    if st["saved"] and st.get("uid"):
+                        db.set_state(f"browser_uid:{via_id}", st["uid"])
         except Exception as e:
             res.setdefault("ok", False)
             res.setdefault("code", NO_BROWSER)
@@ -261,8 +368,15 @@ def open_login(via_id: str, wait_sec: float = 45) -> dict[str, Any]:
             st["open"] = False
             if not res.get("ok"):
                 st["message"] = res.get("message", st["message"])
+            elif st.get("logged") and st.get("saved"):
+                st["message"] = "Via đã đăng nhập Facebook - đã lưu phiên vào hồ sơ của via, lần sau mở không phải đăng nhập lại."
             elif st.get("logged"):
-                st["message"] = "Đã đăng nhập Facebook, đã đóng cửa sổ - phiên lưu trong hồ sơ của via."
+                st["message"] = ("Đã thấy đăng nhập nhưng hồ sơ không giữ được phiên sau khi đóng Chrome - mở lại đăng nhập, "
+                                 "hoặc dán cookie của via.")
+                db.set_state(f"browser_login:{via_id}", "")
+            elif st.get("state") == "challenge":
+                st["message"] = ("Cửa sổ đã đóng khi Facebook còn đang chờ xác minh tài khoản - mở lại và tự hoàn tất "
+                                 "xác minh trên cửa sổ Chrome.")
             else:
                 st["message"] = "Cửa sổ đã đóng nhưng tool chưa thấy đăng nhập Facebook - mở lại nếu chưa đăng nhập."
             _lock(via_id).release()
@@ -478,9 +592,12 @@ def login_cookie(via_id: str, page: dict[str, Any], text: str, s: dict[str, Any]
                 except Exception:
                     kept = False
                 if kept:
+                    uid = next((c["value"] for c in pc["cookies"] if c["name"] == "c_user"), "")
+                    warn = _uid_warning(via_id, uid)
+                    db.set_state(f"browser_uid:{via_id}", uid)
                     db.set_state(f"browser_login:{via_id}", db.now_iso())
                     db.set_state(f"browser_login_method:{via_id}", "cookie")
-                    res["message"] = f"Đã đăng nhập Facebook bằng cookie: tài khoản mở được khung đăng Reel của Page {page.get('page_name')}."
+                    res["message"] = f"Đã đăng nhập Facebook bằng cookie: tài khoản mở được khung đăng Reel của Page {page.get('page_name')}." + warn
                     log.info("BROWSER_COOKIE_OK via=%s page=%s n=%s", via_id, page.get("page_name"), len(pc["cookies"]))
                 else:
                     res.update(ok=False, code=COOKIE_BAD, message="Cookie dùng được lúc kiểm tra nhưng hồ sơ trình duyệt không giữ lại sau khi đóng - chưa đăng nhập được, thử lại.")
@@ -513,6 +630,13 @@ def _visible(loc: Any) -> Any | None:
     return None
 
 
+PAUSE_SEC = 1.5   # nghỉ sau mỗi thao tác cho giao diện Facebook kịp xử lý - không dồn thao tác liên tục
+
+
+def _pause() -> None:
+    time.sleep(PAUSE_SEC)
+
+
 def _body_text(pg: Any) -> str:
     try:
         return (pg.inner_text("body") or "")[:20000]   # chữ đang hiện, không đọc mã nguồn trang
@@ -522,7 +646,9 @@ def _body_text(pg: Any) -> str:
 
 def _page_state(pg: Any) -> str:
     """'checkpoint' / 'login' / 'composer' (có ô chọn video) / '' (chưa tải xong)."""
-    if CHECK_RE.search(pg.url or "") or CHECK_RE.search(_body_text(pg)):
+    body = _body_text(pg)
+    if CHECK_RE.search(pg.url or "") or CHALLENGE_URL_RE.search(pg.url or "") or CHECK_RE.search(body) \
+            or CHALLENGE_TEXT_RE.search(body):
         return "checkpoint"
     if "login" in (pg.url or "") or _visible(pg.locator("input[name=email]")):
         return "login"
@@ -556,6 +682,7 @@ def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name
     if not btn:
         return False, BANNER_UI, "nút Tùy chỉnh"
     btn.click()
+    _pause()
     dlg = _wait_for(lambda: _visible(pg.get_by_role("dialog").filter(has_text=DIALOG_RE)), 20, 1)
     if not dlg:
         return False, BANNER_UI, "cửa sổ Thêm liên kết sản phẩm"
@@ -565,6 +692,7 @@ def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name
     if not url_in:
         return False, BANNER_UI, "ô URL"
     url_in.fill(main_link)
+    _pause()
     ok = _wait_for(lambda: "bad" if _visible(dlg.get_by_text(INVALID_RE)) else
                    (_visible(dlg.get_by_label(VALID_RE)) or _visible(dlg.get_by_role("img", name=VALID_RE))), 30, 1)
     shot(pg, "da_nhap_url")
@@ -574,10 +702,12 @@ def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name
     if not name_in:
         return False, BANNER_UI, "ô Tên liên kết"
     name_in.fill(link_name)
+    _pause()
     save = _visible(dlg.get_by_role("button", name=SAVE_RE))
     if not save or not save.is_enabled():
         return False, BANNER_UI, "nút Lưu"
     save.click()
+    _pause()
     closed = _wait_for(lambda: not _visible(pg.get_by_role("dialog").filter(has_text=DIALOG_RE)), 20, 1)
     shot(pg, "da_luu_bieu_ngu")
     if not closed:
@@ -634,6 +764,11 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 return fail(None, NO_BROWSER, str(e)[:120])
             try:
                 pg = ctx.pages[0] if ctx.pages else ctx.new_page()
+                for extra in list(ctx.pages)[1:]:   # chỉ 1 tab
+                    try:
+                        extra.close()
+                    except Exception:
+                        pass
                 url = str(s.get("browser_reel_url") or DEFAULT_URL).format(page_id=page.get("page_id") or "")
                 pg.goto(url, wait_until="domcontentloaded", timeout=90000)
                 # chờ theo trạng thái thật: khung đăng (ô chọn video) / trang đăng nhập / kiểm tra tài khoản
@@ -648,6 +783,7 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 if not file_in:
                     return fail(pg, UI_CHANGED, "ô chọn video")
                 file_in.first.set_input_files(clip_file)
+                _pause()
                 shot(pg, "da_chon_video")
                 # 2. dán caption (như dán tay: chèn cả khối chữ)
                 box = _wait_for(lambda: _visible(pg.locator("[contenteditable=true][role=textbox], "
@@ -655,7 +791,9 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 if not box:
                     return fail(pg, UI_CHANGED, "ô mô tả")
                 box.click()
+                _pause()
                 pg.keyboard.insert_text(caption)
+                _pause()
                 shot(pg, "da_dan_caption")
                 # 3. biểu ngữ sản phẩm: Tùy chỉnh -> URL link chính -> dấu tích xanh -> Tên liên kết -> Lưu
                 ok_b, bcode, bdetail = _banner(pg, shot, main_link, link_name, s)
@@ -674,6 +812,7 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                         break
                     before_txt = _body_text(pg)[:4000]
                     nxt.click()
+                    _pause()
                     if not _wait_for(lambda: _visible(pg.get_by_role("button", name=POST_RE))
                                      or _body_text(pg)[:4000] != before_txt, 60, 1):
                         return fail(pg, UI_CHANGED, "bấm Tiếp nhưng giao diện không chuyển bước")

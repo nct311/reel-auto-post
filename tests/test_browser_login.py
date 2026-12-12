@@ -24,7 +24,34 @@ bp.time.sleep = lambda *_: _real_sleep(0.01)
 FB = {}
 
 
+class _L:
+    def __init__(self, n):
+        self.n = n
+
+    def count(self):
+        return self.n
+
+    def nth(self, i):
+        return self
+
+    def is_visible(self):
+        return self.n > 0
+
+
 class Page:
+    @property
+    def url(self):
+        return FB.get("url", "https://www.facebook.com/")
+
+    def inner_text(self, sel):
+        return FB.get("text", "Bảng feed")
+
+    def locator(self, sel):
+        return _L(1 if sel == "input[name=pass]" and FB.get("login_form") else 0)
+
+    def close(self):
+        FB["closed_tabs"] = FB.get("closed_tabs", 0) + 1
+
     def bring_to_front(self):
         FB["front"] = True
 
@@ -36,8 +63,11 @@ class Page:
 
 class Ctx:
     def __init__(self):
-        self._pages = [Page()]
+        self._pages = [Page() for _ in range(FB.get("tabs", 1))]
         FB["ctx"] = self
+
+    def add_cookies(self, cs):
+        FB.setdefault("added", []).extend(cs)
 
     @property
     def pages(self):
@@ -46,7 +76,10 @@ class Ctx:
         return self._pages
 
     def cookies(self, url):
-        return [{"name": "c_user", "value": "1"}] if FB.get("logged") else []
+        if FB.get("logged") or FB.get("cuser_early"):
+            return [{"name": "c_user", "value": FB.get("uid", "1"), "expires": -1},
+                    {"name": "xs", "value": "x", "expires": -1}]
+        return []
 
     def close(self):
         FB["closed"] = FB.get("closed", 0) + 1
@@ -93,11 +126,11 @@ def test_1_window_stays_open_until_user_confirms():
     assert FB["front"] and FB["goto_timeout"] >= 120000
     FB["logged"] = True
     assert wait(lambda: bp.login_status("v1")["logged_in_at"])               # thấy đăng nhập -> lưu phiên
-    assert bp.login_status("v1")["open"] and "Đã đăng nhập" in bp.login_status("v1")["message"]
+    assert bp.login_status("v1")["open"] and "Via đã đăng nhập Facebook" in bp.login_status("v1")["message"]
     assert bp.login_status("v1")["method"] == "window"
     assert bp.finish_login("v1")["ok"]                                          # bấm "Đã đăng nhập xong"
-    assert wait(lambda: not bp.login_status("v1")["open"]) and FB["closed"] == 1
-    assert "đã đóng cửa sổ" in bp.login_status("v1")["message"]
+    assert wait(lambda: not bp.login_status("v1")["open"]) and FB["closed"] == 2   # cửa sổ + lần mở lại kiểm phiên
+    assert "đã lưu phiên" in bp.login_status("v1")["message"]
 
 
 def test_2_slow_facebook_does_not_close_window():
@@ -154,6 +187,60 @@ def test_5_stale_lock_freed_live_lock_reported():
             assert not r["ok"] and r["code"] == bp.PROFILE_LOCKED
     finally:
         f.close()
+
+
+def test_5b_verification_challenge_waits_for_user_then_saves_session():
+    """Facebook bắt chọn hình xe đạp / mã 2 bước: tool chỉ báo Đang chờ xác minh, không tính là đã đăng nhập
+    (dù Facebook đã đặt c_user), chủ shop tự làm xong -> tool tự nhận ra, lưu phiên, mở lại không phải đăng nhập."""
+    db.set_state("browser_login:v7", "")
+    reset(url="https://www.facebook.com/two_step_verification/authentication/?encrypted_context=x",
+          text="Chọn tất cả hình ảnh có xe đạp", cuser_early=True, tabs=2)
+    assert bp.open_login("v7")["ok"]
+    assert wait(lambda: bp.login_status("v7")["state"] == "challenge")
+    st = bp.login_status("v7")
+    assert st["open"] and "Đang chờ xác minh tài khoản" in st["message"] and "không giải hộ" in st["message"]
+    assert not st["logged_in_at"] and not st["window_logged"]                    # chưa báo đã đăng nhập
+    assert FB.get("closed_tabs") == 1                                           # chỉ giữ 1 tab
+    FB.update(url="https://www.facebook.com/", text="Bảng feed", logged=True, uid="1000777")   # chủ shop tự giải xong
+    assert wait(lambda: bp.login_status("v7")["state"] == "logged")
+    assert bp.login_status("v7")["logged_in_at"] and "Via đã đăng nhập Facebook" in bp.login_status("v7")["message"]
+    bp.finish_login("v7")
+    assert wait(lambda: not bp.login_status("v7")["open"])
+    st = bp.login_status("v7")
+    assert "đã lưu phiên" in st["message"] and st["logged_in_at"]
+    assert {c["name"] for c in FB["added"]} == {"c_user", "xs"} and all(c["expires"] > time.time() for c in FB["added"])
+    assert db.get_state("browser_uid:v7") == "1000777"
+    reset(logged=True, uid="1000777")                                           # mở lại: phiên cũ còn
+    assert bp.open_login("v7")["ok"]
+    assert wait(lambda: bp.login_status("v7")["state"] == "logged")
+    bp.finish_login("v7"); assert wait(lambda: not bp.login_status("v7")["open"])
+
+
+def test_5c_closed_during_challenge_says_so():
+    reset(url="https://www.facebook.com/checkpoint/1501092823525282/", cuser_early=True)
+    assert bp.open_login("v8")["ok"]
+    assert wait(lambda: bp.login_status("v8")["state"] == "challenge")
+    FB["user_closed"] = True
+    assert wait(lambda: not bp.login_status("v8")["open"])
+    assert "đang chờ xác minh" in bp.login_status("v8")["message"] and not bp.login_status("v8")["logged_in_at"]
+
+
+def test_5d_login_page_and_shared_account_warning():
+    reset(url="https://www.facebook.com/login/", login_form=True)
+    assert bp.open_login("v9")["ok"]
+    assert wait(lambda: bp.login_status("v9")["state"] == "login")
+    assert "tool không gõ mật khẩu" in bp.login_status("v9")["message"]
+    bp.finish_login("v9"); assert wait(lambda: not bp.login_status("v9")["open"])
+    db.set_state("browser_uid:v9", "555")
+    assert "khác" in bp._uid_warning("v9", "556")
+
+
+def test_5e_no_solving_code():
+    """Không có code bấm / gõ trong lúc cửa sổ đăng nhập mở (chỉ đọc trạng thái)."""
+    src = Path("app/browser_post.py").read_text(encoding="utf-8")
+    fn = src[src.index("def _window_state"):src.index("def _uid_warning")] + src[src.index("def open_login"):src.index("def finish_login")]
+    for bad in (".click(", ".fill(", ".type(", "keyboard", "set_input_files", "check("):
+        assert bad not in fn, bad
 
 
 def test_6_missing_library_says_install_setup():
