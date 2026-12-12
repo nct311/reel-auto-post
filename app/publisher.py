@@ -77,8 +77,8 @@ def cart_info(job: dict[str, Any]) -> dict[str, str]:
     if cs.startswith(CART_FALLBACK):
         code = cs.split(":", 1)[1] if ":" in cs else ""
         return {"state": "fallback", "code": code,
-                "text": f"Giỏ hàng: CHƯA gắn - đăng qua trình duyệt không được (mã {code}: "
-                        f"{browser_post.REASON.get(code, code)}) nên tool đã đăng qua API; link trong caption chỉ là link bấm được."}
+                "text": f"Biểu ngữ sản phẩm: CHƯA gắn được (mã {code}: {browser_post.REASON.get(code, code)}) - tool dừng phần "
+                        "trình duyệt trước khi bấm Đăng, bài đăng qua API thay thế (không có biểu ngữ) hoặc dừng hẳn theo cài đặt Page."}
     if cart_comment.get(str(job.get("post_id") or "")).get("status") == cart_comment.POSTED:
         return {"state": "comment", "text": "Giỏ hàng: Reel đăng qua API (không có lệnh gắn giỏ) - tool đã đăng comment "
                                             "Set link của Page để Facebook quét link. Giỏ có hiện hay không chưa xác nhận "
@@ -552,20 +552,24 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
 
     r = browser_post.post_reel(job, page, clip_file, cap, s, on_submit=submitted, main_link=main_link,
                                link_name=str(s.get("browser_link_name") or browser_post.LINK_NAME), on_banner_fail=on_fail)
-    if not r["submitted"] and r["code"] == browser_post.BANNER_STOP:   # Page chọn "dừng" khi lỗi gắn link: không đăng
-        cs = f"{CART_FALLBACK}:{r.get('banner_code') or r['code']}"
-        db.update_job(job["id"], cart_status=cs)
-        job["cart_status"] = cs
-        return _set(job, HELD, error_code=browser_post.BANNER_STOP,
-                    error_message=f"Chưa gắn được biểu ngữ sản phẩm: {r.get('banner_message') or r['message']}. Page đặt "
-                                  "\"dừng, không đăng\" khi lỗi gắn link nên tool KHÔNG đăng bài này. Đổi cài đặt Page "
-                                  "hoặc bấm Đăng lại sau khi kiểm tra.")
     if not r["submitted"]:
-        cs = f"{CART_FALLBACK}:{r['code']}"
+        # Dừng phần trình duyệt TRƯỚC khi bấm Đăng (không thấy Tùy chỉnh / link không tích xanh / chưa đăng nhập /
+        # Facebook bắt kiểm tra tài khoản ...): theo cài đặt Page -> đăng qua API thay thế (mặc định) hoặc dừng hẳn.
+        code = r.get("banner_code") or r["code"]
+        if code == browser_post.BANNER_STOP:
+            code = r["code"]
+        cs = f"{CART_FALLBACK}:{code}"
         db.update_job(job["id"], cart_status=cs)
         job["cart_status"] = cs
-        db.add_event(job["id"], POSTING, "BROWSER", f"Không đăng qua trình duyệt được: {r['message']} - "
-                                                    "đăng qua API thay thế (không có giỏ hàng)")
+        why = r.get("banner_message") or r["message"]
+        if on_fail == "stop":
+            log.warning("BROWSER_STOP_PAGE job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
+            return _set(job, HELD, error_code=browser_post.BANNER_STOP if r.get("banner_code") else r["code"],
+                        error_message=f"Chưa gắn được biểu ngữ sản phẩm: {why}. Page đặt \"dừng hẳn\" khi lỗi đăng qua "
+                                      "trình duyệt nên tool KHÔNG đăng bài này (cả qua API). Xử lý xong rồi bấm Đăng lại, "
+                                      "hoặc đổi cài đặt Page.")
+        db.add_event(job["id"], POSTING, "BROWSER", f"Chưa gắn được biểu ngữ sản phẩm: {why} - dừng phần trình duyệt, "
+                                                    "đăng qua API thay thế (không có biểu ngữ sản phẩm)")
         log.warning("BROWSER_FALLBACK_API job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
         return None
     cs = CART_BROWSER if r["banner"] else f"{BANNER_FAIL}:{r.get('banner_code') or 'UNKNOWN'}"

@@ -42,6 +42,21 @@ const t = spawnSync(path.join(OUT_PY, 'python.exe'), ['-s', '-c', 'import fastap
   { encoding: 'utf8', env: { SystemRoot: process.env.SystemRoot, PYTHONNOUSERSITE: '1' } });
 if (!/py-ok/.test(t.stdout || '')) throw new Error('Python đóng kèm không chạy: ' + (t.stderr || '').slice(-400));
 
+// Chromium cho đăng qua trình duyệt (Playwright): tải 1 lần vào bộ nhớ đệm của máy build rồi chép vào python/ms-playwright.
+// App dùng Chrome trên máy trước, không có thì dùng Chromium này (bản cập nhật trong app không mang theo trình duyệt).
+const PW_CACHE = path.join(process.env.LOCALAPPDATA || ROOT, 'rap-build-ms-playwright');
+const pwi = spawnSync(path.join(OUT_PY, 'python.exe'), ['-s', '-m', 'playwright', 'install', '--no-shell', 'chromium'],
+  { stdio: 'inherit', env: { ...process.env, PYTHONNOUSERSITE: '1', PLAYWRIGHT_BROWSERS_PATH: PW_CACHE } });
+if (pwi.status !== 0) throw new Error('playwright install chromium lỗi');
+const chromiumDirs = fs.readdirSync(PW_CACHE).filter((d) => /^chromium-\d+$/.test(d));
+const want = spawnSync(path.join(OUT_PY, 'python.exe'), ['-s', '-m', 'playwright', 'install', '--dry-run', 'chromium'],
+  { encoding: 'utf8', env: { ...process.env, PYTHONNOUSERSITE: '1', PLAYWRIGHT_BROWSERS_PATH: PW_CACHE } });
+const m = /Install location:\s*(\S*chromium-(\d+))/.exec(want.stdout || '');
+const pick = m ? 'chromium-' + m[2] : chromiumDirs.sort().pop();
+if (!pick || !fs.existsSync(path.join(PW_CACHE, pick))) throw new Error('không thấy Chromium của Playwright trong ' + PW_CACHE);
+fs.cpSync(path.join(PW_CACHE, pick), path.join(OUT_PY, 'ms-playwright', pick), { recursive: true });
+console.log('chromium staged: ' + pick);
+
 // rclone.exe: lấy bản đã cài trên máy build (rclone.org / winget)
 fs.rmSync(OUT_BIN, { recursive: true, force: true });
 fs.mkdirSync(OUT_BIN, { recursive: true });

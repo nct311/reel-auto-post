@@ -84,6 +84,14 @@
   .pmChk>span{min-width:0;overflow-wrap:anywhere}
   .pmBox .row>input{flex:1 1 240px;min-width:0;width:auto}
   .pmBox select{max-width:100%}
+  .dmyWrap{position:relative;display:inline-flex;align-items:center;gap:2px}
+  .dmyWrap .dmyText{width:118px;min-width:0}
+  .dmyWrap .dmyText.bad{border-color:var(--red);outline-color:var(--red)}
+  .dmyBtn{background:none;border:0;min-height:30px;padding:0 6px;font-size:16px;cursor:pointer}
+  .dmyNative{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+  .pmLogin{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:4px}
+  .pmLoginCol{min-width:0}
+  #pmBrCk{width:100%;box-sizing:border-box;margin-top:6px;font:12px/1.4 Consolas,monospace;border:1px solid var(--line2);border-radius:6px;padding:6px 8px;resize:vertical;-webkit-text-security:disc}
   .pmBox button{max-width:100%;white-space:normal;padding-top:6px;padding-bottom:6px;line-height:1.3}
   @media (max-width:560px){.pmWrap{padding:6px}.pmHead,.pmBody,.pmFoot{padding-left:12px;padding-right:12px}.pmFoot #pmDel{margin-right:0!important;flex:1 1 100%}}
   .hidden{display:none}
@@ -361,10 +369,25 @@
           <label class="pmChk" style="margin-top:0"><input type="checkbox" id="pmBr"><span>Đăng qua trình duyệt để gắn biểu ngữ sản phẩm "Link giảm 20%" (thay cho đăng qua API)</span></label>
           <div id="pmBrBox" class="small" style="margin-top:6px">
             <div style="color:var(--red)">⚠ Chậm hơn đăng qua API và dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện). Chỉ bật cho Page thật sự cần giỏ hàng.</div>
-            <div class="muted" style="margin-top:4px">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption có link Shopee chính, chờ dòng "Bạn đang chia sẻ liên kết tiếp thị?" rồi bấm Tùy chỉnh, nhập link chính vào ô URL, chờ dấu tích xanh, nhập tên "Link giảm 20%", bấm Lưu, rồi mới Tiếp và Đăng. Chưa đăng nhập / Facebook bắt kiểm tra tài khoản thì đăng qua API như cũ, Lịch sử ghi lý do.</div>
-            <label class="f" for="pmBrFail" style="margin-top:10px;font-size:13px">Khi chưa gắn được biểu ngữ sản phẩm</label>
-            <select id="pmBrFail"><option value="post">Vẫn đăng Reel, báo lỗi gắn link (mặc định)</option><option value="stop">Dừng, không đăng bài đó</option></select>
-            <div class="row" style="margin-top:10px"><button class="btn-secondary" id="pmBrLogin">Mở Facebook để đăng nhập (via của Page)</button> <span id="pmBrSt" class="muted"></span></div>
+            <div class="muted" style="margin-top:4px">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption có link Shopee chính, chờ dòng "Bạn đang chia sẻ liên kết tiếp thị?" rồi bấm Tùy chỉnh, nhập link chính vào ô URL, chờ dấu tích xanh, nhập tên "Link giảm 20%", bấm Lưu, rồi mới Tiếp và Đăng. Tool chờ theo trạng thái thật trên giao diện; bước nào không thấy (không hiện Tùy chỉnh, link không có tích xanh, chưa đăng nhập, Facebook bắt kiểm tra tài khoản) thì dừng phần trình duyệt, không bấm Đăng, Lịch sử ghi rõ lý do và làm theo lựa chọn bên dưới. Cần bản Setup mới (có Playwright + Chromium), nút Cập nhật trong app không cài trình duyệt.</div>
+            <label class="f" for="pmBrFail" style="margin-top:10px;font-size:13px">Khi đăng qua trình duyệt không được (chưa gắn được biểu ngữ sản phẩm)</label>
+            <select id="pmBrFail"><option value="post">Đăng qua API thay thế (không có biểu ngữ), Lịch sử báo lý do - mặc định</option><option value="stop">Dừng hẳn, không đăng bài đó</option></select>
+            <label class="f" style="margin-top:12px;font-size:13px">Đăng nhập Facebook cho via</label>
+            <div class="pmLogin">
+              <div class="pmLoginCol">
+                <div class="muted">Cách 1: mở Facebook và tự đăng nhập 1 lần.</div>
+                <div class="row" style="margin-top:6px"><button class="btn-secondary" id="pmBrLogin">Mở Facebook để đăng nhập (via của Page)</button><button class="btn-primary hidden" id="pmBrDone">Đã đăng nhập xong - đóng cửa sổ</button></div>
+                <div id="pmBrLoginMsg" class="small" style="margin-top:4px"></div>
+              </div>
+              <div class="pmLoginCol">
+                <div class="muted">Cách 2: dán cookie Facebook của via - dạng chuỗi <code>c_user=...; xs=...; ...</code> hoặc JSON xuất từ tiện ích trình duyệt. Tool tự lấy cookie của facebook.com (cần ít nhất c_user và xs).</div>
+                <textarea id="pmBrCk" rows="3" autocomplete="off" spellcheck="false" placeholder="Dán cookie Facebook của via vào đây"></textarea>
+                <div class="row" style="margin-top:6px"><button class="btn-secondary" id="pmBrCkSave">Lưu &amp; kiểm tra</button></div>
+                <div class="muted" style="margin-top:4px">Cookie chỉ nạp vào hồ sơ trình duyệt riêng của via trên máy này: không hiện lại, không ghi log, không gửi đi đâu.</div>
+              </div>
+            </div>
+            <div id="pmBrSt" class="muted" style="margin-top:8px"></div>
+            <div id="pmBrCkMsg" style="margin-top:4px"></div>
           </div>
         </div></details>
       </div>
@@ -395,6 +418,7 @@
           <select id="lkPage" class="inp" style="min-width:200px"></select>
           <input type="date" id="lkDate" class="inp">
           <select id="lkSess" class="inp"><option value="1">Sáng (.1)</option><option value="2">Tối (.2)</option></select>
+          <span id="lkWhen" class="small muted"></span>
         </div>
         <textarea id="lkText" rows="7" style="width:100%;box-sizing:border-box;margin-top:8px;font:14px 'Segoe UI',sans-serif;padding:8px;border:1px solid var(--line);border-radius:6px" placeholder="Dán nguyên đoạn, vd:
 Set 1:
@@ -538,6 +562,53 @@ const api = async (url, opt={}) => {
   return j;
 };
 const toast = m => { const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',4000); };
+// Ngày hiện / nhập theo ngày/tháng/năm như tên video (13.12.1 = 13/12/2026 buổi Sáng). Dữ liệu bên trong giữ yyyy-mm-dd.
+function dmy(v, withTime = true){
+  if(!v) return ''; const t = String(v).replace('T', ' ');
+  if(!/^\d{4}-\d{2}-\d{2}/.test(t)) return t;
+  const d = `${t.slice(8,10)}/${t.slice(5,7)}/${t.slice(0,4)}`;
+  return withTime && t.length >= 16 ? `${d} ${t.slice(11,16)}` : d;
+}
+function dmyParse(text, yearDefault){
+  const m = String(text).trim().match(/^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2}|\d{4}))?$/);
+  if(!m) return null;
+  const d = +m[1], mo = +m[2], y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : +yearDefault;
+  const dt = new Date(y, mo - 1, d);
+  if(dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+}
+// Ô ngày của trình duyệt hiện theo ngôn ngữ máy (máy tiếng Anh: tháng/ngày/năm) -> thay bằng ô chữ dd/mm/yyyy + nút lịch.
+// Ô ngày gốc vẫn còn (ẩn) giữ giá trị yyyy-mm-dd: code cũ đọc / gán .value và sự kiện change không đổi.
+function dmyInputs(root = document){
+  const NATIVE = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  root.querySelectorAll('input[type=date]:not([data-dmy])').forEach(el => {
+    el.dataset.dmy = '1';
+    const wrap = document.createElement('span'); wrap.className = 'dmyWrap';
+    if(el.style.marginLeft){ wrap.style.marginLeft = el.style.marginLeft; el.style.marginLeft = ''; }
+    const tx = document.createElement('input');
+    tx.type = 'text'; tx.className = (el.className + ' dmyText').trim(); tx.placeholder = 'dd/mm/yyyy'; tx.autocomplete = 'off';
+    tx.title = (el.title ? el.title + ' - ' : '') + 'ngày/tháng/năm, vd 13/12/2026'; if(el.id) tx.id = el.id + 'Txt';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'dmyBtn'; btn.textContent = '📅'; btn.title = 'Chọn trên lịch';
+    el.parentNode.insertBefore(wrap, el); wrap.append(tx, btn, el); el.classList.add('dmyNative'); el.tabIndex = -1;
+    const show = () => { tx.value = dmy(NATIVE.get.call(el), false); tx.classList.remove('bad'); };
+    Object.defineProperty(el, 'value', {configurable: true, get(){ return NATIVE.get.call(el); }, set(v){ NATIVE.set.call(el, v); show(); }});
+    el.addEventListener('change', show); el.addEventListener('input', show);
+    const commit = () => {
+      const t = tx.value.trim(), cur = NATIVE.get.call(el);
+      let iso = '';
+      if(t){
+        iso = dmyParse(t, (cur || TODAY || String(new Date().getFullYear())).slice(0,4));
+        if(!iso){ tx.classList.add('bad'); toast('Nhập ngày theo ngày/tháng/năm, vd 13/12/2026'); return; }
+      }
+      if(iso !== cur){ NATIVE.set.call(el, iso); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }
+      show();
+    };
+    tx.addEventListener('change', commit);
+    tx.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); commit(); } });
+    btn.onclick = () => { try { el.showPicker(); } catch(_){ el.focus(); el.click(); } };
+    show();
+  });
+}
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 // Khối Thu gọn / Mở rộng: mặc định thu gọn, nhớ lựa chọn của chủ shop trên máy này.
@@ -762,7 +833,7 @@ function openPageModal(f){
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
   $('#pmFolderTxt').textContent = f;
   renderBcKey(p);
-  $('#pmBcKey').value = ''; $('#pmBuTok').value = '';
+  $('#pmBcKey').value = ''; $('#pmBuTok').value = ''; $('#pmBrCk').value = ''; $('#pmBrCkMsg').innerHTML = ''; $('#pmBrLoginMsg').innerHTML = ''; $('#pmBrDone').classList.add('hidden');
   const need = pmChips(p);
   document.querySelectorAll('#pageModal .pmSec').forEach(d => d.open = need.includes(d.dataset.sec));
   if(!need.length) document.querySelector('#pageModal .pmSec[data-sec="info"]').open = true;
@@ -787,12 +858,12 @@ function renderBcKey(p){
   const k = p.botcake_key || {};
   $('#pmBcInfo').innerHTML = !k.has_key ? '<span class="badge b-grey">Chưa có key</span> <span class="muted">Mỗi Page 1 key riêng.</span>'
     : `<span class="badge ${k.ok ? 'b-green' : (k.ok === false ? 'b-red' : 'b-grey')}">${k.ok ? 'Key đúng Page' : (k.ok === false ? 'Key lỗi' : 'Đã có key')}</span> `
-      + `<span class="muted">${esc(k.message || '')}${k.checked_at ? ' · kiểm lúc ' + esc(k.checked_at.slice(5,16)) : ''}</span>`;
+      + `<span class="muted">${esc(k.message || '')}${k.checked_at ? ' · kiểm lúc ' + esc(dmy(k.checked_at)) : ''}</span>`;
   $('#pmBcCheck').disabled = $('#pmBcDel').disabled = !k.has_key;
   const u = k.user || {};
   $('#pmBuInfo').innerHTML = !u.has_token ? '<span class="badge b-red">Chưa có User token</span> <span class="muted">Chưa tạo được flow Botcake cho Page này.</span>'
     : `<span class="badge ${u.ok ? 'b-green' : (u.ok === false ? 'b-red' : 'b-grey')}">${u.ok ? 'Token đúng thành viên Page' : (u.ok === false ? 'Token lỗi' : 'Đã có token')}</span> `
-      + `<span class="muted">${esc(u.message || '')}${u.checked_at ? ' · kiểm lúc ' + esc(u.checked_at.slice(5,16)) : ''}</span>`;
+      + `<span class="muted">${esc(u.message || '')}${u.checked_at ? ' · kiểm lúc ' + esc(dmy(u.checked_at)) : ''}</span>`;
   $('#pmBuCheck').disabled = $('#pmBuDel').disabled = !u.has_token;
   pmChips(p);
 }
@@ -825,15 +896,15 @@ $('#pmBcDel').onclick = e => busy(e.target, async () => {
   const r = await api('/api/botcake/key/delete', {method:'POST', body: JSON.stringify({page_folder: pmFolder})});
   toast(r.message); await bcKeyRefresh();
 });
-function pmClose(){ $('#pageModal').style.display = 'none'; document.body.style.overflow = ''; }
+function pmClose(){ $('#pageModal').style.display = 'none'; document.body.style.overflow = ''; $('#pmBrCk').value = ''; }
 $('#pmCancel').onclick = $('#pmX').onclick = pmClose;
 document.addEventListener('keydown', e => { if(e.key === 'Escape' && $('#pageModal').style.display === 'flex' && !document.querySelector('.dlg:not(.hidden)')) pmClose(); });
 // đăng qua trình duyệt để có giỏ hàng: cảnh báo rõ khi bật + đăng nhập Facebook 1 lần cho via (tool không gõ mật khẩu)
 async function pmBrStatus(){
   $('#pmBrSt').textContent = ''; pmBrLast = null;
   try { const st = await api('/api/browser/status?page=' + encodeURIComponent(pmFolder));
-    $('#pmBrSt').textContent = `Via ${st.via}: ` + (st.open ? (st.message || 'cửa sổ đăng nhập đang mở') : st.logged_in_at ? `đã đăng nhập Facebook (lúc ${st.logged_in_at.slice(0,16)})` : 'chưa đăng nhập Facebook trong hồ sơ của tool');
-    pmBrChip(st);
+    $('#pmBrSt').textContent = `${/^via\b/i.test(st.via) ? '' : 'Via '}${st.via}: ` + (st.open ? (st.message || 'cửa sổ đăng nhập đang mở') : st.logged_in_at ? `đã đăng nhập Facebook${st.method === 'cookie' ? ' bằng cookie' : ''} (lúc ${dmy(st.logged_in_at)})` : 'chưa đăng nhập Facebook trong hồ sơ của tool');
+    pmBrChip(st); $('#pmBrDone').classList.toggle('hidden', !st.open);
   } catch(e){ $('#pmBrSt').textContent = e.message; }
 }
 let pmBrLast = null;
@@ -850,11 +921,46 @@ function pmBrChip(st){
   const p = pagesData.find(x => x.drive_folder === pmFolder); if(p) pmChips(p);
 })));
 $('#pmBr').onchange = () => {
-  if($('#pmBr').checked && !confirm('Bật đăng qua trình duyệt cho Page này?\n\n- Chậm hơn đăng qua API.\n- Dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện Facebook).\n- Không gắn được biểu ngữ sản phẩm thì làm theo lựa chọn bên dưới (mặc định vẫn đăng), Lịch sử ghi rõ lý do.\n\nCần đăng nhập Facebook cho via 1 lần (nút bên dưới).')) $('#pmBr').checked = false;
+  if($('#pmBr').checked && !confirm('Bật đăng qua trình duyệt cho Page này?\n\n- Chậm hơn đăng qua API.\n- Dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện Facebook).\n- Bước nào trên Facebook không thấy (chưa gắn được biểu ngữ sản phẩm) thì dừng phần trình duyệt, làm theo lựa chọn bên dưới (mặc định đăng qua API thay thế), Lịch sử ghi rõ lý do.\n\nCần đăng nhập Facebook cho via 1 lần (mở cửa sổ đăng nhập hoặc dán cookie) và bản Setup mới có Playwright + Chromium.')) $('#pmBr').checked = false;
 };
+$('#pmBrCkSave').onclick = e => busy(e.target, async () => {
+  const cookie = $('#pmBrCk').value.trim(); const msg = $('#pmBrCkMsg');
+  if(!cookie){ msg.innerHTML = '<span style="color:var(--red)">Chưa dán cookie.</span>'; return; }
+  msg.innerHTML = '<span class="muted">Đang nạp cookie và mở Facebook kiểm tra (khoảng 10-40 giây)...</span>';
+  try {
+    const r = await api('/api/browser/cookie', {method:'POST', body: JSON.stringify({page: pmFolder, cookie})});
+    msg.innerHTML = `<span class="badge ${r.ok ? 'b-green' : 'b-red'}">${r.ok ? 'Đã đăng nhập Facebook bằng cookie' : 'Chưa đăng nhập được'}</span> <span style="color:var(${r.ok ? '--sub' : '--red'})">${esc(r.message)}</span>`;
+  } catch(err){ msg.innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`; }
+  finally { $('#pmBrCk').value = ''; pmBrStatus(); }   // không giữ cookie trên giao diện
+});
+// cửa sổ đăng nhập: ở yên tới khi chủ shop tự đóng / bấm "Đã đăng nhập xong"; lỗi mở hiện ngay cạnh nút
+let pmBrPoll = null;
+function pmBrLoginMsg(ok, text){ $('#pmBrLoginMsg').innerHTML = text ? `<span style="color:var(${ok ? '--sub' : '--red'})">${ok ? '' : '✗ '}${esc(text)}</span>` : ''; }
+function pmBrWatch(){
+  clearInterval(pmBrPoll);
+  pmBrPoll = setInterval(async () => {
+    if($('#pageModal').style.display !== 'flex' || !pmFolder){ clearInterval(pmBrPoll); return; }
+    try {
+      const st = await api('/api/browser/status?page=' + encodeURIComponent(pmFolder));
+      $('#pmBrDone').classList.toggle('hidden', !st.open);
+      pmBrLoginMsg(true, st.message); pmBrStatus();
+      if(!st.open) clearInterval(pmBrPoll);
+    } catch(e){ clearInterval(pmBrPoll); }
+  }, 3000);
+}
 $('#pmBrLogin').onclick = e => busy(e.target, async () => {
-  const r = await api('/api/browser/login', {method:'POST', body: JSON.stringify({page: pmFolder})});
-  toast(r.message); setTimeout(pmBrStatus, 4000);
+  pmBrLoginMsg(true, 'Đang mở trình duyệt...');
+  try {
+    const r = await api('/api/browser/login', {method:'POST', body: JSON.stringify({page: pmFolder})});
+    pmBrLoginMsg(r.ok, r.message);
+    $('#pmBrDone').classList.toggle('hidden', !(r.ok && r.open));
+    if(r.ok) pmBrWatch();
+  } catch(err){ pmBrLoginMsg(false, err.message); }
+  pmBrStatus();
+});
+$('#pmBrDone').onclick = e => busy(e.target, async () => {
+  const r = await api('/api/browser/login/done', {method:'POST', body: JSON.stringify({page: pmFolder})});
+  pmBrLoginMsg(true, r.message); pmBrWatch();
 });
 $('#pmDel').onclick = () => deletePages([pmFolder]);
 $('#pmSave').onclick = e => busy(e.target, async () => {
@@ -1006,7 +1112,7 @@ async function loadAuth(){
         + (v.user_token_until ? `<div class="small muted">User token dài hạn tới ${esc(v.user_token_until)}</div>` : '') : '<span class="muted">—</span>';
     const note = v.problem ? `<div class="small" style="color:var(--red)">${esc(v.problem)}</div>`
         : v.bad_pages.length ? `<div class="small" style="color:var(--sub)">Page lỗi: ${v.bad_pages.map(esc).join(', ')}</div>` : '';
-    return `<tr><td><b>${esc(v.name)}</b>${v.last_exchange_at?`<div class="small muted">Đổi token lúc ${esc(v.last_exchange_at.slice(0,16))}</div>`:''}</td>
+    return `<tr><td><b>${esc(v.name)}</b>${v.last_exchange_at?`<div class="small muted">Đổi token lúc ${esc(dmy(v.last_exchange_at))}</div>`:''}</td>
       <td class="viaApp"><div class="atw"><input type="text" class="inp" data-viaappid="${esc(v.id)}" value="${esc(v.app_id||'')}" placeholder="Meta App ID" inputmode="numeric" style="flex:1 1 120px;min-width:0">
         <input type="password" class="inp" data-viasec="${esc(v.id)}" autocomplete="new-password" placeholder="${v.app_secret_set ? '•••• đã lưu (để trống = giữ)' : 'App Secret'}" style="flex:1 1 140px;min-width:0">
         <button class="btn-secondary" data-viaapp="${esc(v.id)}">Lưu app</button></div>
@@ -1312,7 +1418,7 @@ async function loadHistory(){
   setHTML($('#hCount'), `(${h.total})`);
   $('#hPrev').disabled = hPageNo <= 1; $('#hNext').disabled = hPageNo >= hPages;
   // Mỗi dòng: giờ, Page, mã, trạng thái (+ lỗi 1 dòng), post_id, nút. Bấm dòng mở chi tiết.
-  patchRows($('#histRows'), h.rows, j => j.id, j => `<td class="small nw">${esc(j.run_at.slice(5,16))}</td><td>${esc(j.page_name)}</td><td>${esc(j.code)}</td>
+  patchRows($('#histRows'), h.rows, j => j.id, j => `<td class="small nw">${esc(dmy(j.run_at))}</td><td>${esc(j.page_name)}</td><td>${esc(j.code)}</td>
     <td><span class="badge ${JB[j.status]||'b-grey'}">${esc(j.label)}</span>${j.error_message&&!POSTED_ST.includes(j.status)?`<div class="err1">${esc(j.error_message)}</div>`:''}${reelLine(j)}${bcLine(j)}
       <div class="det">${j.error_message?`<div style="color:var(--red)">${esc(j.error_message)}</div>`:''}${j.guide?`<div style="color:var(--green)">→ ${esc(j.guide)}</div>`:''}${j.error_code?`<div class="muted">Mã: ${esc(j.error_code)}</div>`:''}${POSTED_ST.includes(j.status)?`<div>${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>`:''}${j.botcake?`<div>Botcake: ${esc(j.botcake.text)}${j.botcake.flow_id?` · flow_id ${esc(j.botcake.flow_id)}`:''}${j.botcake.keyword_id?` · keyword_id ${esc(j.botcake.keyword_id)}`:''}${j.botcake.push_at?` · lúc ${esc(j.botcake.push_at)}`:''}</div>`:''}<div class="muted">Clip: ${esc(j.clip_name||'')} · giờ ${esc(j.run_at)}</div></div></td>
     <td class="small" style="word-break:break-all">${esc(j.post_id||'-')}</td>
@@ -1337,7 +1443,7 @@ $('#histRows').addEventListener('click', e => {
   if(del){
     const hj = histRowsData.find(x => x.id === del.dataset.hdel) || {};
     const posted = ['POSTED','PIN_PENDING','PIN_AUTO_DONE','COMMENT_FAILED'].includes(hj.status) || !!hj.post_id;
-    dlg(`<h2>Xóa dòng này khỏi Lịch sử?</h2><p class="small">${esc(hj.page_name||'')} · ${esc(hj.code||'')} · ${esc((hj.run_at||'').slice(0,16))}</p>`
+    dlg(`<h2>Xóa dòng này khỏi Lịch sử?</h2><p class="small">${esc(hj.page_name||'')} · ${esc(hj.code||'')} · ${esc(dmy(hj.run_at||''))}</p>`
       + (posted ? '<p style="color:var(--red)"><b>Reel này đã đăng lên Facebook. Xóa ở đây chỉ xóa dòng hiển thị trong Lịch sử của tool - Reel trên Facebook vẫn còn nguyên, KHÔNG bị xóa.</b> Muốn gỡ Reel thì xóa tay trên Facebook.</p>'
                 : '<p>Chỉ xóa dòng hiển thị trong app, không xóa gì trên Facebook.</p>')
       + '<p class="small muted">Clip đã đăng vẫn được nhớ để không bao giờ đăng trùng.</p>', [
@@ -1386,7 +1492,7 @@ async function loadPosted(){
   patchRows($('#okRows'), r.rows, x => x.id, x => {
     const b = x.botcake || {result:'none', text:'Chưa đẩy Botcake'};
     const cc = {ok:'b-green', fail:'b-red'}[b.result] || 'b-grey', cl = {ok:'Đã đẩy Botcake', fail:'Botcake lỗi'}[b.result] || 'Chưa đẩy Botcake';
-    return `<td class="small nw">${esc(x.at.slice(5,16))}</td><td>${esc(x.page_name)}</td><td>${esc(x.code)}</td>
+    return `<td class="small nw">${esc(dmy(x.at))}</td><td>${esc(x.page_name)}</td><td>${esc(x.code)}</td>
       <td class="small" style="word-break:break-all">${esc(x.post_id)}</td>
       <td class="small nw"><span class="badge ${cc}" title="${esc(b.text)}">${esc(cl)}</span> ${x.ai_label==='CONFIRMED'?'AI ✓':'<span class="muted" title="Nhãn AI chưa xác nhận">AI ?</span>'}</td>
       <td class="nw"><a class="btn-primary" href="${esc(x.url)}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:6px">Mở Reel</a>
@@ -1447,7 +1553,7 @@ const lkOpen = new Set();
 // lkAtEdit nên bảng tự tải lại (8 giây/lần) không xóa mất.
 const lkAtEdit = {};
 let atKey = null;
-function atShow(v){ return v ? `${v.slice(8,10)}/${v.slice(5,7)}/${v.slice(0,4)} ${v.slice(11,16)}` : '—'; }
+function atShow(v){ return v ? dmy(v) : '—'; }
 function atOpen(b){
   const pop = $('#atPop'), v = b.dataset.v || '';
   atKey = b.dataset.lkat;
@@ -1555,6 +1661,8 @@ function lkCapSet(v, edited){ $('#lkCap').value = v; lkCapEdited = edited; lkCap
 const NO_CLIP = 'Page này chưa có video cho ngày/buổi đã chọn, không lưu được link';
 function lkClipRow(){ const code = lkCode(); return (lkData && lkData.day === $('#lkDate').value && lkData.rows || []).find(r => r.page_folder === $('#lkPage').value && r.code === code); }
 function lkClipCheck(){
+  const code = lkCode();   // 13.12.1 = 13/12/2026 buổi Sáng
+  $('#lkWhen').textContent = code ? `Mã ${code} = ${dmy($('#lkDate').value, false)} buổi ${$('#lkSess').value === '1' ? 'Sáng' : 'Tối'}` : '';
   const r = lkClipRow(), none = !!r && r.has_clip === false;
   $('#lkNoClip').textContent = none ? `✗ ${NO_CLIP} (${r.page_name} · ${r.code} ${r.session===1?'Sáng':'Tối'}).` : '';
   $('#lkNoClip').classList.toggle('hidden', !none);
@@ -1709,6 +1817,7 @@ document.querySelectorAll('[data-logsend]').forEach(b => b.onclick = () => doLog
 document.querySelectorAll('[data-upd]').forEach(b => b.onclick = openUpdate);
 
 // Mở app: lấy ngày hôm nay rồi hiện ngay hàng tổng quan (3 số + bài cần xử lý)
+dmyInputs();
 api('/api/match/context').then(c => { TODAY = c.today; if(!$('#rDay').value) $('#rDay').value = TODAY; refreshHistory(true); startTodayPoll(); loadJobs(); }).catch(()=>{});
 // chiều cao thanh trên thay đổi khi cửa sổ hẹp (nút xuống dòng) -> menu + nội dung bám theo, không bị che
 new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', document.querySelector('.top').offsetHeight + 'px'))

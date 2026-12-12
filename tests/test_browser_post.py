@@ -198,13 +198,14 @@ def test_1_banner_customized_saved_before_post():
     assert len(r["shots"]) >= 6 and all(Path(x).exists() for x in r["shots"])
 
 
-def test_2_banner_problems_default_still_posts_and_says_not_attached():
+def test_2_banner_problems_stop_browser_never_click_post():
+    """Không hiện Tùy chỉnh / link không tích xanh: dừng phần trình duyệt, KHÔNG bấm Đăng (publisher đăng API thay thế)."""
     for flags, code in (({"affil": False}, bp.NO_AFFIL), ({"affil": True, "link_ok": False}, bp.LINK_NOT_OK),
                         ({"affil": True, "link_bad": True, "link_ok": False}, bp.LINK_NOT_OK)):
         FB.clear(); FB.update(logged_in=True, **flags); LOG.clear()
         r = bp.post_reel(JOB, PAGE, "clip.mp4", CAP, S, main_link=MAIN)
-        assert r["submitted"] and r["ok"] and not r["banner"] and r["banner_code"] == code, (flags, r)
-        assert ("click", "save") not in LOG and "CHƯA gắn được biểu ngữ" in r["message"]
+        assert not r["submitted"] and not r["ok"] and not r["banner"] and r["banner_code"] == code == r["code"], (flags, r)
+        assert ("click", "save") not in LOG and ("click", "post") not in LOG and r["banner_message"]
 
 
 def test_2b_banner_fail_page_stops_never_posts():
@@ -317,6 +318,19 @@ def test_5b_page_stop_holds_job_not_api():
         bp.post_reel = bp_post
 
 
+def test_5d_page_stop_applies_to_any_browser_failure():
+    bp_post = bp.post_reel
+    bp.post_reel = lambda *a, **k: {**_res(ok=False, submitted=False, banner=False), "code": bp.CHECKPOINT,
+                                    "message": bp.REASON[bp.CHECKPOINT]}
+    try:
+        j = _job("p7")
+        r = pub._browser_try(j, {**PAGE, "browser_banner_fail": "stop"}, "clip.mp4", j["caption"], S, "tok", "v27.0", 30)
+        assert r is not None and r["status"] == pub.HELD and r["error_code"] == bp.CHECKPOINT   # không đăng qua API
+        assert "dừng hẳn" in r["error_message"] and "kiểm tra tài khoản" in r["error_message"]
+    finally:
+        bp.post_reel = bp_post
+
+
 def test_5c_not_logged_in_falls_back_to_api_with_reason():
     bp_post = bp.post_reel
     bp.post_reel = lambda *a, **k: {**_res(ok=False, submitted=False, banner=False), "code": bp.NOT_LOGGED_IN,
@@ -326,6 +340,8 @@ def test_5c_not_logged_in_falls_back_to_api_with_reason():
         assert pub._browser_try(j, PAGE, "clip.mp4", j["caption"], S, "tok", "v27.0", 30) is None   # -> đăng qua API
         info = pub.cart_info(db.get_job("p2"))
         assert info["state"] == "fallback" and "CHƯA gắn" in info["text"] and "chưa đăng nhập" in info["text"]
+        ev = [e["message"] for e in db.get_job_events("p2")] if hasattr(db, "get_job_events") else []
+        assert not ev or any("đăng qua API thay thế" in m for m in ev)
     finally:
         bp.post_reel = bp_post
 

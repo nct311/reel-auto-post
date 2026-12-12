@@ -41,7 +41,7 @@ def test_4_open_needed_sections_close_restores_page():
     js = H[H.index("function openPageModal"):H.index("function renderBcKey")]
     assert "d.open = need.includes(d.dataset.sec)" in js and 'data-sec="info"]\').open = true' in js
     assert "document.body.style.overflow = 'hidden'" in js
-    assert "function pmClose(){ $('#pageModal').style.display = 'none'; document.body.style.overflow = ''; }" in H
+    assert "function pmClose(){ $('#pageModal').style.display = 'none'; document.body.style.overflow = '';" in H
     assert "$('#pageModal').style.display = 'none'" not in H.replace("function pmClose(){ $('#pageModal').style.display = 'none'", "")
     assert "e.key === 'Escape'" in H and "$('#pmCancel').onclick = $('#pmX').onclick = pmClose" in H
     chips = H[H.index("function pmChips"):H.index("function renderBcKey")]

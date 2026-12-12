@@ -417,6 +417,25 @@ def browser_login(body: dict[str, Any] = Body(...)):
     return {**browser_post.open_login(via["id"]), "via": via["name"]}
 
 
+@app.post("/api/browser/login/done")
+def browser_login_done(body: dict[str, Any] = Body(...)):
+    """Chủ shop bấm "Đã đăng nhập xong": lưu phiên vào hồ sơ của via rồi đóng cửa sổ."""
+    from . import browser_post
+    via = _browser_via(body)
+    return {**browser_post.finish_login(via["id"]), "via": via["name"]}
+
+
+@app.post("/api/browser/cookie")
+def browser_cookie(body: dict[str, Any] = Body(...)):
+    """Đăng nhập Facebook cho via bằng cookie chủ shop dán vào: nạp vào hồ sơ trình duyệt riêng của via rồi kiểm tra.
+    Cookie không lưu ở đâu khác, không ghi log, không trả lại."""
+    from . import browser_post
+    via = _browser_via(body)
+    page = next(p for p in cfg.load_pages() if p["drive_folder"] == str(body.get("page", "")))
+    r = browser_post.login_cookie(via["id"], page, str(body.get("cookie") or ""))
+    return {"ok": r["ok"], "code": r["code"], "message": r["message"], "via": via["name"]}
+
+
 @app.get("/api/browser/status")
 def browser_status(page: str = ""):
     from . import browser_post
