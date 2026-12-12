@@ -60,7 +60,32 @@
   .muted{color:var(--sub)} .small{font-size:12.5px}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
   label.f{display:block;font-weight:600;margin-bottom:4px;color:var(--h)}
-  .toast{position:fixed;right:20px;bottom:20px;background:#323436;color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:420px;z-index:9}
+  .toast{position:fixed;right:20px;bottom:20px;background:#323436;color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:420px;z-index:60}
+  /* popup Cài đặt Page: phủ cả màn hình, khung rộng theo cửa sổ, thân cuộn riêng, nút Lưu/Hủy luôn thấy */
+  .pmWrap{display:none;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:30;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+  .pmBox{background:#fff;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.25);width:min(980px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
+  .pmHead{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);flex:none}
+  .pmHead h2{margin:0;font-size:17px;color:var(--h);flex:1;min-width:0;overflow-wrap:anywhere}
+  .pmBox .pmX{background:none;border:0;font-size:24px;line-height:1;color:var(--sub);cursor:pointer;padding:2px 8px;min-width:0;height:auto}
+  .pmBody{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:14px 18px}
+  .pmFoot{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;align-items:center;padding:12px 18px;border-top:1px solid var(--line);background:#fff;flex:none}
+  .pmSec{border:1px solid var(--line);border-radius:8px;margin-bottom:10px;background:#fff}
+  .pmSec>summary{cursor:pointer;padding:11px 14px;font-weight:600;color:var(--h);display:flex;align-items:center;gap:8px;flex-wrap:wrap;list-style:none;user-select:none}
+  .pmSec>summary::-webkit-details-marker{display:none}
+  .pmSec>summary::before{content:"▸";color:var(--sub);width:12px}
+  .pmSec[open]>summary::before{content:"▾"}
+  .pmSec[open]>summary{border-bottom:1px solid var(--line)}
+  .pmIn{padding:12px 14px 14px;overflow-wrap:anywhere;min-width:0}
+  .pmChip{font-weight:400;font-size:12px;padding:1px 8px;border-radius:10px;background:#eef0f3;color:var(--sub)}
+  .pmChip.bad{background:#fdecea;color:var(--red)} .pmChip.ok{background:#e7f5ec;color:var(--green)}
+  .pmChip:empty{display:none}
+  .pmChk{display:flex;gap:8px;align-items:flex-start;margin-top:8px;max-width:100%;cursor:pointer}
+  .pmChk>input{margin:3px 0 0;flex:none}
+  .pmChk>span{min-width:0;overflow-wrap:anywhere}
+  .pmBox .row>input{flex:1 1 240px;min-width:0;width:auto}
+  .pmBox select{max-width:100%}
+  .pmBox button{max-width:100%;white-space:normal;padding-top:6px;padding-bottom:6px;line-height:1.3}
+  @media (max-width:560px){.pmWrap{padding:6px}.pmHead,.pmBody,.pmFoot{padding-left:12px;padding-right:12px}.pmFoot #pmDel{margin-right:0!important;flex:1 1 100%}}
   .hidden{display:none}
   .reddot{position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--red);border:2px solid #fff}
   .dlg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:50;display:flex;align-items:center;justify-content:center;padding:16px}
@@ -292,43 +317,58 @@
     <div class="row" style="justify-content:flex-end"><button type="button" class="btn-secondary" id="atCancel">Hủy</button><button type="button" class="btn-primary" id="atOk">Xác nhận</button></div>
   </div>
 
-  <!-- popup Cài đặt Page -->
-  <div id="pageModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:8;align-items:center;justify-content:center">
-    <div class="card" style="width:min(520px,92vw);margin:0">
-      <h2 id="pmTitle">Cài đặt Page</h2>
-      <label class="f">page_id</label><input type="text" id="pmId" placeholder="Dán page_id (chỉ chữ số) - đổi token qua via sẽ tự điền">
-      <label class="f" style="margin-top:10px">Buổi đăng</label>
-      <div class="row"><label><input type="checkbox" id="pmS1"> Sáng (.1)</label><label><input type="checkbox" id="pmS2"> Tối (.2)</label>
-        <label style="margin-left:16px"><input type="checkbox" id="pmBc"> Botcake</label></div>
-      <label class="f" style="margin-top:10px">Token</label>
-      <div id="pmTokInfo" class="small"></div>
-      <div class="muted small" style="margin-top:4px">Token lấy qua Cài đặt &gt; <b>Token theo via</b>, không dán tay.</div>
-      <label class="f" style="margin-top:10px">Key Botcake (Public API) của Page này</label>
-      <div id="pmBcInfo" class="small"></div>
-      <div class="row" style="margin-top:4px">
-        <input type="password" id="pmBcKey" autocomplete="off" placeholder="Dán key tạo ở Botcake › Cấu hình › Tích hợp › Public API" style="flex:1;min-width:220px">
-        <button class="btn-secondary" id="pmBcSave">Lưu &amp; kiểm tra</button>
+  <!-- popup Cài đặt Page: cửa sổ rộng, đầu/chân cố định, thân cuộn dọc riêng, chia mục thu gọn được -->
+  <div id="pageModal" class="pmWrap">
+    <div class="pmBox" role="dialog" aria-modal="true" aria-labelledby="pmTitle">
+      <div class="pmHead"><h2 id="pmTitle">Cài đặt Page</h2><button type="button" class="pmX" id="pmX" title="Đóng (Esc)" aria-label="Đóng">×</button></div>
+      <div class="pmBody" id="pmBody">
+        <details class="pmSec" data-sec="info"><summary>Thông tin Page <span class="pmChip" id="pmChInfo"></span></summary><div class="pmIn">
+          <label class="f" for="pmId">page_id</label><input type="text" id="pmId" placeholder="Dán page_id (chỉ chữ số) - đổi token qua via sẽ tự điền">
+          <div class="muted small" style="margin-top:4px">Folder Drive: <b id="pmFolderTxt"></b></div>
+        </div></details>
+        <details class="pmSec" data-sec="slots"><summary>Buổi đăng <span class="pmChip" id="pmChSlots"></span></summary><div class="pmIn">
+          <div class="row"><label class="pmChk"><input type="checkbox" id="pmS1"><span>Sáng (.1)</span></label><label class="pmChk"><input type="checkbox" id="pmS2"><span>Tối (.2)</span></label></div>
+          <div class="muted small" style="margin-top:4px">Page đang bật đăng phải có ít nhất 1 buổi.</div>
+        </div></details>
+        <details class="pmSec" data-sec="token"><summary>Token <span class="pmChip" id="pmChTok"></span></summary><div class="pmIn">
+          <div id="pmTokInfo" class="small"></div>
+          <div class="muted small" style="margin-top:4px">Token lấy qua Cài đặt &gt; <b>Token theo via</b>, không dán tay.</div>
+        </div></details>
+        <details class="pmSec" data-sec="botcake"><summary>Botcake <span class="pmChip" id="pmChBc"></span></summary><div class="pmIn">
+          <label class="pmChk" style="margin-top:0"><input type="checkbox" id="pmBc"><span>Dùng Botcake cho Page này</span></label>
+          <label class="pmChk"><input type="checkbox" id="pmBcAuto"><span>Tự đẩy lên Botcake sau khi đăng (tạo flow + keyword và bật)</span></label>
+          <label class="f" style="margin-top:12px">Key Botcake (Public API) của Page này</label>
+          <div id="pmBcInfo" class="small"></div>
+          <div class="row" style="margin-top:6px">
+            <input type="password" id="pmBcKey" autocomplete="off" placeholder="Dán key tạo ở Botcake › Cấu hình › Tích hợp › Public API">
+            <button class="btn-secondary" id="pmBcSave">Lưu &amp; kiểm tra</button>
+          </div>
+          <div class="row" style="margin-top:6px"><button class="btn-secondary" id="pmBcCheck">Kiểm tra lại key</button><button class="btn-secondary" id="pmBcDel">Xóa key</button></div>
+          <label class="f" style="margin-top:12px">User token Botcake của tài khoản là thành viên Page này</label>
+          <div class="muted small">Botcake bắt buộc token này để tạo flow (thiếu thì báo <code>user_token_required</code>). Mỗi Page 1 token riêng, app kiểm đúng là thành viên Page rồi mới lưu, không hiện lại token.</div>
+          <div id="pmBuInfo" class="small" style="margin-top:4px"></div>
+          <div class="row" style="margin-top:6px">
+            <input type="password" id="pmBuTok" autocomplete="off" placeholder="Dán User token Botcake (user access token)">
+            <button class="btn-secondary" id="pmBuSave">Lưu &amp; kiểm tra</button>
+          </div>
+          <div class="row" style="margin-top:6px"><button class="btn-secondary" id="pmBuCheck">Kiểm tra lại token</button><button class="btn-secondary" id="pmBuDel">Xóa token</button></div>
+        </div></details>
+        <details class="pmSec" data-sec="comment"><summary>Trả lời bình luận <span class="pmChip" id="pmChCr"></span></summary><div class="pmIn">
+          <label class="pmChk" style="margin-top:0"><input type="checkbox" id="pmCr"><span>Tool tự trả lời bình luận Reel (7 ngày sau khi đăng): rep công khai + nhắn riêng đủ Set link cho người comment</span></label>
+          <div id="pmCrInfo" class="small muted" style="margin-top:6px">Cần token Page có quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement, pages_messaging. Khi bật, tắt mục Bình luận của Page này trong Botcake để không trả lời 2 lần.<br>Quét comment mỗi 30 giây trong 24 giờ đầu sau khi đăng, thưa dần sau đó (chưa dùng webhook: tool chạy trên máy, Meta chỉ gửi webhook tới địa chỉ HTTPS công khai). Câu rep nằm ngay dưới comment của khách và nhắc khách xem mục Tin nhắn chờ. Không gắn thẻ (nhắc tên) được người comment: Graph API chỉ cho Page nhắc tên Trang khác, không có cách gắn thẻ cá nhân.</div>
+        </div></details>
+        <details class="pmSec" data-sec="browser"><summary>Đăng qua trình duyệt <span class="pmChip" id="pmChBr"></span></summary><div class="pmIn">
+          <label class="pmChk" style="margin-top:0"><input type="checkbox" id="pmBr"><span>Đăng qua trình duyệt để gắn biểu ngữ sản phẩm "Link giảm 20%" (thay cho đăng qua API)</span></label>
+          <div id="pmBrBox" class="small" style="margin-top:6px">
+            <div style="color:var(--red)">⚠ Chậm hơn đăng qua API và dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện). Chỉ bật cho Page thật sự cần giỏ hàng.</div>
+            <div class="muted" style="margin-top:4px">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption có link Shopee chính, chờ dòng "Bạn đang chia sẻ liên kết tiếp thị?" rồi bấm Tùy chỉnh, nhập link chính vào ô URL, chờ dấu tích xanh, nhập tên "Link giảm 20%", bấm Lưu, rồi mới Tiếp và Đăng. Chưa đăng nhập / Facebook bắt kiểm tra tài khoản thì đăng qua API như cũ, Lịch sử ghi lý do.</div>
+            <label class="f" for="pmBrFail" style="margin-top:10px;font-size:13px">Khi chưa gắn được biểu ngữ sản phẩm</label>
+            <select id="pmBrFail"><option value="post">Vẫn đăng Reel, báo lỗi gắn link (mặc định)</option><option value="stop">Dừng, không đăng bài đó</option></select>
+            <div class="row" style="margin-top:10px"><button class="btn-secondary" id="pmBrLogin">Mở Facebook để đăng nhập (via của Page)</button> <span id="pmBrSt" class="muted"></span></div>
+          </div>
+        </div></details>
       </div>
-      <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBcCheck">Kiểm tra lại key</button><button class="btn-secondary" id="pmBcDel">Xóa key</button></div>
-      <label class="f" style="margin-top:10px">User token Botcake của tài khoản là thành viên Page này</label>
-      <div class="muted small">Botcake bắt buộc token này để tạo flow (thiếu thì báo <code>user_token_required</code>). Mỗi Page 1 token riêng, app kiểm đúng là thành viên Page rồi mới lưu, không hiện lại token.</div>
-      <div id="pmBuInfo" class="small"></div>
-      <div class="row" style="margin-top:4px">
-        <input type="password" id="pmBuTok" autocomplete="off" placeholder="Dán User token Botcake (user access token)" style="flex:1;min-width:220px">
-        <button class="btn-secondary" id="pmBuSave">Lưu &amp; kiểm tra</button>
-      </div>
-      <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBuCheck">Kiểm tra lại token</button><button class="btn-secondary" id="pmBuDel">Xóa token</button></div>
-      <label style="display:block;margin-top:8px"><input type="checkbox" id="pmBcAuto"> Tự đẩy lên Botcake sau khi đăng (tạo flow + keyword và bật)</label>
-      <label style="display:block;margin-top:8px"><input type="checkbox" id="pmCr"> Tool tự trả lời bình luận Reel (7 ngày sau khi đăng): rep công khai + nhắn riêng đủ Set link cho người comment</label>
-      <label style="display:block;margin-top:8px"><input type="checkbox" id="pmBr"> Đăng qua trình duyệt để gắn biểu ngữ sản phẩm "Link giảm 20%" (thay cho đăng qua API)</label>
-      <div id="pmBrBox" class="small" style="margin:2px 0 0 22px">
-        <div style="color:var(--red)">⚠ Chậm hơn đăng qua API và dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện). Chỉ bật cho Page thật sự cần giỏ hàng.</div>
-        <div class="muted">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption có link Shopee chính, chờ dòng "Bạn đang chia sẻ liên kết tiếp thị?" rồi bấm Tùy chỉnh, nhập link chính vào ô URL, chờ dấu tích xanh, nhập tên "Link giảm 20%", bấm Lưu, rồi mới Tiếp và Đăng. Chưa đăng nhập / Facebook bắt kiểm tra tài khoản thì đăng qua API như cũ, Lịch sử ghi lý do.</div>
-        <div class="row" style="margin-top:4px"><span>Khi chưa gắn được biểu ngữ sản phẩm:</span> <select id="pmBrFail"><option value="post">Vẫn đăng Reel, báo lỗi gắn link (mặc định)</option><option value="stop">Dừng, không đăng bài đó</option></select></div>
-        <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBrLogin">Mở Facebook để đăng nhập (via của Page)</button> <span id="pmBrSt" class="muted"></span></div>
-      </div>
-      <div id="pmCrInfo" class="small muted" style="margin:2px 0 0 22px">Cần token Page có quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement, pages_messaging. Khi bật, tắt mục Bình luận của Page này trong Botcake để không trả lời 2 lần.<br>Quét comment mỗi 30 giây trong 24 giờ đầu sau khi đăng, thưa dần sau đó (chưa dùng webhook: tool chạy trên máy, Meta chỉ gửi webhook tới địa chỉ HTTPS công khai). Câu rep nằm ngay dưới comment của khách và nhắc khách xem mục Tin nhắn chờ. Không gắn thẻ (nhắc tên) được người comment: Graph API chỉ cho Page nhắc tên Trang khác, không có cách gắn thẻ cá nhân.</div>
-      <div class="row" style="margin-top:14px;justify-content:flex-end">
+      <div class="pmFoot">
         <button class="btn-danger" id="pmDel" style="margin-right:auto">Xóa Page khỏi app</button>
         <button class="btn-secondary" id="pmCancel">Hủy</button>
         <button class="btn-primary" id="pmSave">Lưu</button>
@@ -702,7 +742,7 @@ function renderPageTable(){
 function deletePages(folders){
   if(!confirm(`Xóa Page khỏi app?\n\n${folders.join('\n')}\n\nChỉ xóa khỏi app - không xóa folder trên Drive, không xóa lịch sử. Khôi phục được trong mục "Đã xóa".`)) return;
   api('/api/pages/delete', {method:'POST', body: JSON.stringify({folders})}).then(r => {
-    $('#pageModal').style.display = 'none'; toast(`Đã xóa ${r.deleted.length} Page`); loadPages();
+    pmClose(); toast(`Đã xóa ${r.deleted.length} Page`); loadPages();
   }).catch(e => toast(e.message));
 }
 
@@ -720,9 +760,28 @@ function openPageModal(f){
   const ti = p.token_info || {};
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
+  $('#pmFolderTxt').textContent = f;
   renderBcKey(p);
   $('#pmBcKey').value = ''; $('#pmBuTok').value = '';
-  $('#pageModal').style.display = 'flex';
+  const need = pmChips(p);
+  document.querySelectorAll('#pageModal .pmSec').forEach(d => d.open = need.includes(d.dataset.sec));
+  if(!need.length) document.querySelector('#pageModal .pmSec[data-sec="info"]').open = true;
+  $('#pageModal').style.display = 'flex'; document.body.style.overflow = 'hidden'; $('#pmBody').scrollTop = 0;
+}
+// nhãn tóm tắt trên đầu từng mục + danh sách mục đang cần sửa (mở sẵn các mục này)
+function pmChip(id, text, cls){ const el = $(id); el.textContent = text; el.className = 'pmChip' + (cls ? ' ' + cls : ''); }
+function pmChips(p){
+  const need = [], ti = p.token_info || {}, k = p.botcake_key || {}, u = k.user || {};
+  const sl = [$('#pmS1').checked && 'Sáng', $('#pmS2').checked && 'Tối'].filter(Boolean);
+  if(!$('#pmId').value.trim()){ need.push('info'); pmChip('#pmChInfo', 'Thiếu page_id', 'bad'); } else pmChip('#pmChInfo', 'page_id ' + $('#pmId').value.trim());
+  if(!sl.length && p.enabled !== false){ need.push('slots'); pmChip('#pmChSlots', 'Chưa chọn buổi', 'bad'); } else pmChip('#pmChSlots', sl.join(' + ') || 'Không đăng');
+  if(ti.level !== 'OK'){ need.push('token'); pmChip('#pmChTok', TOKTXT[ti.level] || 'Chưa rõ', ti.level === 'WARN' ? '' : 'bad'); } else pmChip('#pmChTok', TOKTXT.OK, 'ok');
+  if(!$('#pmBc').checked) pmChip('#pmChBc', 'Tắt');
+  else if(!k.has_key || k.ok === false || !u.has_token || u.ok === false){ need.push('botcake'); pmChip('#pmChBc', !k.has_key ? 'Thiếu key' : k.ok === false ? 'Key lỗi' : !u.has_token ? 'Thiếu User token' : 'User token lỗi', 'bad'); }
+  else pmChip('#pmChBc', $('#pmBcAuto').checked ? 'Tự đẩy' : 'Bật, đẩy tay', 'ok');
+  pmChip('#pmChCr', $('#pmCr').checked ? 'Đang bật' : 'Tắt', $('#pmCr').checked ? 'ok' : '');
+  pmBrChip();
+  return need;
 }
 function renderBcKey(p){
   const k = p.botcake_key || {};
@@ -735,6 +794,7 @@ function renderBcKey(p){
     : `<span class="badge ${u.ok ? 'b-green' : (u.ok === false ? 'b-red' : 'b-grey')}">${u.ok ? 'Token đúng thành viên Page' : (u.ok === false ? 'Token lỗi' : 'Đã có token')}</span> `
       + `<span class="muted">${esc(u.message || '')}${u.checked_at ? ' · kiểm lúc ' + esc(u.checked_at.slice(5,16)) : ''}</span>`;
   $('#pmBuCheck').disabled = $('#pmBuDel').disabled = !u.has_token;
+  pmChips(p);
 }
 $('#pmBuSave').onclick = e => busy(e.target, async () => {
   const token = $('#pmBuTok').value.trim(); if(!token){ toast('Dán User token Botcake của Page này.'); return; }
@@ -765,14 +825,30 @@ $('#pmBcDel').onclick = e => busy(e.target, async () => {
   const r = await api('/api/botcake/key/delete', {method:'POST', body: JSON.stringify({page_folder: pmFolder})});
   toast(r.message); await bcKeyRefresh();
 });
-$('#pmCancel').onclick = () => $('#pageModal').style.display = 'none';
+function pmClose(){ $('#pageModal').style.display = 'none'; document.body.style.overflow = ''; }
+$('#pmCancel').onclick = $('#pmX').onclick = pmClose;
+document.addEventListener('keydown', e => { if(e.key === 'Escape' && $('#pageModal').style.display === 'flex' && !document.querySelector('.dlg:not(.hidden)')) pmClose(); });
 // đăng qua trình duyệt để có giỏ hàng: cảnh báo rõ khi bật + đăng nhập Facebook 1 lần cho via (tool không gõ mật khẩu)
 async function pmBrStatus(){
-  $('#pmBrSt').textContent = '';
+  $('#pmBrSt').textContent = ''; pmBrLast = null;
   try { const st = await api('/api/browser/status?page=' + encodeURIComponent(pmFolder));
     $('#pmBrSt').textContent = `Via ${st.via}: ` + (st.open ? (st.message || 'cửa sổ đăng nhập đang mở') : st.logged_in_at ? `đã đăng nhập Facebook (lúc ${st.logged_in_at.slice(0,16)})` : 'chưa đăng nhập Facebook trong hồ sơ của tool');
+    pmBrChip(st);
   } catch(e){ $('#pmBrSt').textContent = e.message; }
 }
+let pmBrLast = null;
+function pmBrChip(st){
+  if(st !== undefined) pmBrLast = st;
+  if(!$('#pmBr').checked){ pmChip('#pmChBr', 'Tắt'); return; }
+  const s2 = pmBrLast;
+  if(s2 && !s2.open && !s2.logged_in_at){   // bật mà via chưa đăng nhập: mục này đang cần sửa, mở ra
+    pmChip('#pmChBr', 'Via chưa đăng nhập Facebook', 'bad'); document.querySelector('#pageModal .pmSec[data-sec="browser"]').open = true;
+  } else pmChip('#pmChBr', 'Đang bật', 'ok');
+}
+// đổi lựa chọn trong popup thì nhãn tóm tắt cập nhật ngay
+['#pmId','#pmS1','#pmS2','#pmBc','#pmBcAuto','#pmCr','#pmBr'].forEach(id => $(id).addEventListener(id === '#pmId' ? 'input' : 'change', () => setTimeout(() => {   // sau handler xác nhận của #pmBr
+  const p = pagesData.find(x => x.drive_folder === pmFolder); if(p) pmChips(p);
+})));
 $('#pmBr').onchange = () => {
   if($('#pmBr').checked && !confirm('Bật đăng qua trình duyệt cho Page này?\n\n- Chậm hơn đăng qua API.\n- Dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện Facebook).\n- Không gắn được biểu ngữ sản phẩm thì làm theo lựa chọn bên dưới (mặc định vẫn đăng), Lịch sử ghi rõ lý do.\n\nCần đăng nhập Facebook cho via 1 lần (nút bên dưới).')) $('#pmBr').checked = false;
 };
@@ -790,7 +866,7 @@ $('#pmSave').onclick = e => busy(e.target, async () => {
     const ck = await api('/api/comment-reply/check', {method:'POST', body: JSON.stringify({page: pmFolder})}).catch(e => ({ok:false, message:e.message}));
     if(!ck.ok || !ck.checked) dlg(`<h2>Trả lời bình luận - ${esc(p.page_name)}</h2><p class="small" style="color:var(${ck.ok?'--sub':'--red'})">${esc(ck.message)}</p>`, [{label:'Đóng'}]);
   }
-  $('#pageModal').style.display = 'none'; toast('Đã lưu ' + pmFolder); loadPages();
+  pmClose(); toast('Đã lưu ' + pmFolder); loadPages();
 });
 
 
