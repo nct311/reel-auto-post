@@ -3,6 +3,9 @@
 - Chỉ dùng rclone lsjson: 1 lệnh cho FreeTraffic + 1 lệnh .done cho mỗi Page. Không tải clip.
 - Tự quét khi mở app và mỗi `scan_interval_min` phút (tính từ lúc quét xong lần trước),
   hoặc khi bấm Quét Drive / Quét lại toàn bộ. Chỉ 1 lượt quét chạy tại 1 thời điểm.
+- Quét nhanh (12/12/2026) mỗi `scan_fast_sec` giây (30-60): 1 lệnh lsjson -R chỉ vào .done của mọi Page để thấy
+  clip mới gần như ngay (Clip trên Drive + Nhập link tự cập nhật). Chạy luồng nền riêng, không chặn giao diện /
+  luồng đăng; lỗi thì báo trong giao diện và thử lại vòng sau. Quét đầy đủ vẫn lo Page mới / clip bị xóa hết.
 - Đồng bộ Page 1-1 với folder cấp 1: folder mới -> thêm dòng (Chưa có ID);
   folder đã có -> giữ nguyên cấu hình; folder đã Xóa -> không thêm lại, trừ Quét lại toàn bộ.
 - Lỗi rclone/mạng: giữ dữ liệu cũ, báo cảnh báo, không xóa Page nào.
@@ -28,11 +31,24 @@ class Scanner:
         self.state: dict[str, Any] = {"running": False, "full": False, "started_at": None,
                                       "finished_at": None, "current": "", "done": 0, "total": 0,
                                       "ok": None, "message": "Chưa quét lần nào.", "warnings": [],
-                                      "missing_on_drive": []}
+                                      "missing_on_drive": [],
+                                      "clips_rev": 0,      # tăng mỗi khi danh sách clip đổi -> giao diện tự tải lại
+                                      "fast": {"at": None, "ok": None, "message": "", "new": []}}
 
     # ---------- điều khiển ----------
     def start_background(self) -> None:
         threading.Thread(target=self._loop, name="drive-scanner", daemon=True).start()
+        threading.Thread(target=self._fast_loop, name="drive-fast-scan", daemon=True).start()
+
+    def _fast_loop(self) -> None:
+        time.sleep(20)
+        while not self._stop:
+            try:
+                self.fast_scan()
+            except Exception as e:  # không để luồng chết
+                log.warning("SCAN_FAST_CRASH %s", type(e).__name__)
+            sec = max(30, min(60, int(cfg.load_settings().get("scan_fast_sec", 45) or 45)))
+            time.sleep(sec)
 
     def request(self, full: bool = False) -> bool:
         """Yêu cầu quét ngay. Trả về False nếu đang có lượt quét chạy."""
@@ -63,6 +79,57 @@ class Scanner:
             return self._scan(full)
         finally:
             self.state["running"] = False
+            self._run_lock.release()
+
+    def _apply(self, folder: str, clips: list[dict[str, Any]], has_done: bool) -> list[str]:
+        """Ghi clip của 1 Page; trả về tên clip MỚI (rỗng nếu không đổi gì) và tăng clips_rev khi có thay đổi."""
+        before = db.page_clip_sig(folder)
+        after = {(c["drive_id"], c["name"], int(c["size"] or 0)) for c in clips}
+        db.replace_page_clips(folder, clips, has_done)
+        if before != after:
+            self.state["clips_rev"] = int(self.state.get("clips_rev") or 0) + 1
+        old_ids = {x[0] for x in before}
+        return [c["name"] for c in clips if c["drive_id"] not in old_ids]
+
+    def fast_scan(self) -> dict[str, Any]:
+        """1 lệnh lsjson cho mọi .done. Không tải clip, không đụng Page mới / Page không còn file nào
+        (quét đầy đủ lo). Đang quét đầy đủ thì bỏ lượt này."""
+        if not self._run_lock.acquire(blocking=False):
+            return self.state["fast"]
+        try:
+            s = cfg.load_settings()
+            base = f"{s['drive_remote']}:{s['drive_path']}"
+            sec = max(30, min(60, int(s.get("scan_fast_sec", 45) or 45)))
+            try:
+                entries = rclone_client.lsjson_done_all(base, timeout=max(50, sec + 10))
+            except rclone_client.RcloneError as e:
+                if self.state["fast"].get("ok") is not False:
+                    log.warning("SCAN_FAST_FAILED %s %s", e.code, e.message)
+                self.state["fast"] = {"at": db.now_iso(), "ok": False, "new": [],
+                                      "message": f"Quét nhanh Drive lỗi [{e.code}] {e.message} - tự thử lại sau {sec} giây; "
+                                                 "đang dùng danh sách clip của lần quét trước, lịch đăng vẫn chạy."}
+                return self.state["fast"]
+            by: dict[str, list[dict[str, Any]]] = {}
+            for e in entries:
+                parts = str(e.get("Path") or "").split("/")
+                if len(parts) == 3 and parts[1] == ".done":
+                    by.setdefault(parts[0], []).append({**e, "Name": parts[2]})
+            known = {p["drive_folder"] for p in cfg.load_pages()}
+            new: list[str] = []
+            for folder, items in by.items():
+                if folder not in known:
+                    continue
+                added = self._apply(folder, [_clip(e, f"{base}/{folder}") for e in items
+                                             if not e.get("IsDir") and is_video(e["Name"])], True)
+                new += [f"{folder}/{n}" for n in added]
+            if new:
+                log.info("SCAN_FAST_NEW %s", ", ".join(new[:20]))
+            elif self.state["fast"].get("ok") is False:
+                log.info("SCAN_FAST_OK again")
+            self.state["fast"] = {"at": db.now_iso(), "ok": True, "new": new[:20],
+                                  "message": f"Tự quét Drive mỗi {sec} giây" + (f" - vừa thấy {len(new)} clip mới" if new else "")}
+            return self.state["fast"]
+        finally:
             self._run_lock.release()
 
     def _scan(self, full: bool) -> dict[str, Any]:
@@ -97,7 +164,7 @@ class Scanner:
             self.state["current"] = folder
             try:
                 clips, has_done = list_done_clips(f"{base}/{folder}", timeout)
-                db.replace_page_clips(folder, clips, has_done)
+                self._apply(folder, clips, has_done)
                 _auto_cutoff()
             except rclone_client.RcloneError as e:
                 failed.append(folder)
@@ -166,21 +233,20 @@ def list_done_clips(page_path: str, timeout: int) -> tuple[list[dict[str, Any]],
         if e.code == "RCLONE_REMOTE_NOT_FOUND":
             return [], False  # Page chưa có .done
         raise
-    clips = []
-    for e in entries:
-        if e.get("IsDir") or not is_video(e["Name"]):
-            continue
-        c = parse_code(e["Name"])
-        clips.append({
-            "drive_id": e.get("ID") or f"{page_path}/{e['Name']}",
-            "name": e["Name"], "size": int(e.get("Size") or 0), "mod_time": e.get("ModTime", ""),
-            "code_key": c.key if c else None,
-            "day": c.day if c else None, "month": c.month if c else None,
-            "session": c.session if c else None,
-            "code_error": (c.error if c else "NO_CODE"),
-            "marked_dang": bool(c and c.marked_dang),
-        })
-    return clips, True
+    return [_clip(e, page_path) for e in entries if not e.get("IsDir") and is_video(e["Name"])], True
+
+
+def _clip(e: dict[str, Any], page_path: str) -> dict[str, Any]:
+    c = parse_code(e["Name"])
+    return {
+        "drive_id": e.get("ID") or f"{page_path}/{e['Name']}",
+        "name": e["Name"], "size": int(e.get("Size") or 0), "mod_time": e.get("ModTime", ""),
+        "code_key": c.key if c else None,
+        "day": c.day if c else None, "month": c.month if c else None,
+        "session": c.session if c else None,
+        "code_error": (c.error if c else "NO_CODE"),
+        "marked_dang": bool(c and c.marked_dang),
+    }
 
 
 scanner = Scanner()

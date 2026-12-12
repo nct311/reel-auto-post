@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import botcake_push, comment_reply, video_check
+from . import botcake_push, browser_post, comment_reply, video_check
 from . import config as cfg
 from . import caption as caption_mod
 from . import db
@@ -47,6 +47,31 @@ PIN_AUTO_NOT_FIRST = "AUTO_NOT_FIRST"    # pin_status: đã có comment khác đ
 PIN_AUTO_UNCHECKED = "AUTO_UNCHECKED"    # pin_status: Meta chưa trả được kết quả kiểm (không cần làm gì thêm)
 CART_PENDING = "CART_PENDING"      # (cũ) chờ gắn giỏ tay - từ 08/12/2026 thay bằng dòng "Link mua giảm 20%" ở caption + comment, bài mới không còn bước này
 CART_DONE = "CART_DONE"
+# 12/12/2026: tài liệu Meta (Reels Publishing API, Page /video_reels, Video node) không có tham số / trường gắn thẻ
+# sản phẩm hay giỏ hàng cho Reel của Page - chỉ có place (vị trí) và collaborators. Không bịa endpoint; Lịch sử nói rõ.
+CART_API_TEXT = ("Giỏ hàng: Reel đăng qua API nên không gắn được giỏ hàng (Graph API không có lệnh gắn sản phẩm "
+                 "cho Reel của Page) - link trong caption chỉ là link bấm được.")
+
+
+CART_BROWSER = "CART_BROWSER_CHOSEN"   # đăng qua trình duyệt, tool đã bấm chọn gợi ý giỏ hàng trước khi Đăng
+CART_FALLBACK = "CART_FALLBACK"         # "CART_FALLBACK:<mã>" - trình duyệt không được, đã đăng qua API (không giỏ)
+
+
+def cart_info(job: dict[str, Any]) -> dict[str, str]:
+    """Trạng thái giỏ hàng thật của bài đã đăng - không bao giờ báo đã gắn khi chưa gắn."""
+    cs = str(job.get("cart_status") or "")
+    if cs == CART_DONE:
+        return {"state": "done", "text": "Giỏ hàng: đã gắn (xác nhận tay)."}
+    if cs == CART_BROWSER:
+        return {"state": "browser", "text": "Giỏ hàng: đăng qua trình duyệt, tool đã bấm chọn gợi ý giỏ hàng của Facebook "
+                                            "trước khi Đăng (ảnh chụp từng bước trong logs/browser_shots) - mở Reel bằng "
+                                            "tài khoản khách để chắc chắn giỏ hiện."}
+    if cs.startswith(CART_FALLBACK):
+        code = cs.split(":", 1)[1] if ":" in cs else ""
+        return {"state": "fallback", "code": code,
+                "text": f"Giỏ hàng: CHƯA gắn - đăng qua trình duyệt không được (mã {code}: "
+                        f"{browser_post.REASON.get(code, code)}) nên tool đã đăng qua API; link trong caption chỉ là link bấm được."}
+    return {"state": "api_no_cart", "text": CART_API_TEXT}
 POSTED = "POSTED"                  # Reel + comment link đã đăng (comment không đứng đầu / chưa kiểm được)
 COMMENT_FAILED = "COMMENT_FAILED"  # Reel đã lên, comment link lỗi
 FAILED = "FAILED"
@@ -333,6 +358,10 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
     # Bài đã qua bước finish: chỉ đối chiếu / đăng comment, tuyệt đối không đăng lại (FR-24).
     if job["step"] in AFTER_FINISH:
         return _reconcile_and_continue(job, s)
+    if job["step"] == "BROWSER_SUBMITTED":   # đã bấm Đăng trên trình duyệt nhưng chưa xác nhận: KHÔNG đăng lại
+        return _set(job, NEEDS_CHECK, error_code=browser_post.UNCONFIRMED,
+                    error_message="Đã bấm Đăng qua trình duyệt nhưng tool chưa xác nhận được Reel. Mở Page kiểm tra rồi "
+                                  "bấm 'Đã có trên Page' hoặc 'Chưa có - đăng lại' (tool không tự đăng lại để tránh 2 Reel).")
     if job["step"] == "HISTORY_SAVED":
         job = _finalize_posted(job)  # bài cũ dừng ở bước comment: chốt Đã đăng, không đăng comment
         botcake_push.auto_after_post(job, s)
@@ -431,6 +460,13 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         _set(job, POSTING, step="DOWNLOADED", msg=f"Đã tải tạm clip ({files[0].stat().st_size // 1024} KB, "
                                                    f"{vinfo['width']}x{vinfo['height']}, {vinfo['duration']} giây)")
 
+        # ---- 2b. Page bật "đăng qua trình duyệt để có giỏ hàng" ----
+        if browser_post.enabled(page):
+            _check_stop(job)
+            cap_b = _long_link_caption(job, caption_mod.link_second(job["caption"]))
+            done = _browser_try(job, page, clip_file, cap_b, s, token, version, timeout)
+            if done is not None:
+                return done
         # ---- 3. start - upload - finish ----
         _check_stop(job)
         st = meta.reels_start(page_id, token, version, timeout)
@@ -464,6 +500,60 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
     finally:
         shutil.rmtree(work, ignore_errors=True)  # không giữ clip trên máy (NFR-04)
 
+    return _after_finish(job, s, token)
+
+
+def _find_new_reel(page_id: str, token: str, version: str, timeout: int, before: set[str] | None,
+                   s: dict[str, Any]) -> str | None:
+    """Reel vừa đăng qua trình duyệt = id mới xuất hiện trong GET /{page-id}/video_reels (chỉ đọc)."""
+    if before is None:
+        return None
+    for _ in range(int(s.get("browser_find_reel_times", 20))):
+        try:
+            new = [x for x in meta.page_reel_ids(page_id, token, version, timeout, limit=25) if x not in before]
+            if new:
+                return new[0]
+        except meta.GraphError:
+            pass
+        _sleep(int(s.get("browser_find_reel_sec", 15)))
+    return None
+
+
+def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap: str, s: dict[str, Any],
+                 token: str, version: str, timeout: int) -> dict[str, Any] | None:
+    """None = chưa bấm Đăng trên trình duyệt -> đăng tiếp qua API (Lịch sử ghi rõ không có giỏ + lý do).
+    Đã bấm Đăng -> không bao giờ đăng lại qua API."""
+    page_id = str(page.get("page_id") or "")
+    _set(job, POSTING, step="BROWSER", msg="Đăng qua trình duyệt để gắn giỏ hàng")
+    try:
+        before: set[str] | None = set(meta.page_reel_ids(page_id, token, version, timeout, limit=25))
+    except meta.GraphError:
+        before = None
+
+    def submitted() -> None:
+        _set(job, POSTING, step="BROWSER_SUBMITTED", msg="Đã bấm Đăng trên Facebook (trình duyệt) - chờ xác nhận")
+
+    r = browser_post.post_reel(job, page, clip_file, cap, s, on_submit=submitted)
+    if not r["submitted"]:
+        cs = f"{CART_FALLBACK}:{r['code']}"
+        db.update_job(job["id"], cart_status=cs)
+        job["cart_status"] = cs
+        db.add_event(job["id"], POSTING, "BROWSER", f"Không đăng qua trình duyệt được: {r['message']} - "
+                                                    "đăng qua API thay thế (không có giỏ hàng)")
+        log.warning("BROWSER_FALLBACK_API job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
+        return None
+    cs = CART_BROWSER if r["cart"] else f"{CART_FALLBACK}:{browser_post.NO_CART}"
+    vid = _find_new_reel(page_id, token, version, timeout, before, s)
+    db.update_job(job["id"], cart_status=cs)
+    job["cart_status"] = cs
+    if not vid:
+        return _set(job, NEEDS_CHECK, error_code=r["code"] if not r["ok"] else "BROWSER_REEL_NOT_FOUND",
+                    error_message="Đã bấm Đăng qua trình duyệt nhưng chưa thấy Reel mới của Page qua API"
+                                  + (f" ({r['message']})" if not r["ok"] else "")
+                                  + ". Mở Page kiểm tra rồi bấm 'Đã có trên Page' hoặc 'Chưa có - đăng lại' "
+                                    "(tool không tự đăng lại để tránh 2 Reel).")
+    _set(job, POSTING, step="FINISHED", video_id=vid, msg=f"Đăng qua trình duyệt xong - Reel {vid}")
+    job["video_id"] = vid
     return _after_finish(job, s, token)
 
 
@@ -756,6 +846,8 @@ STEP_TEXT = {
     "UPLOADED": "Tải lên xong · đang gửi lệnh đăng Reel",
     "FINISH_SENT": "Đang gửi lệnh đăng Reel",
     "FINISHED": "Facebook đang xử lý video · chờ post_id",
+    "BROWSER": "Đang đăng qua trình duyệt (tải clip, dán caption, chờ gợi ý giỏ hàng)",
+    "BROWSER_SUBMITTED": "Đã bấm Đăng trên Facebook · đang tìm Reel mới",
 }
 LIVE_KEEP_MIN = 15   # luồng đã xong / lỗi còn hiện ở đầu trang 15 phút
 FINAL_FAIL = (FAILED, NEEDS_CHECK, HELD)
@@ -830,6 +922,7 @@ def view() -> dict[str, Any]:
         if j["status"] in POSTED_STATES:
             j["botcake"] = botcake_push.status_for(j["page_folder"], j["code"])
             j["comment_reply"] = comment_reply.status_for_job(j)
+            j["cart"] = cart_info(j)
             j["reel_url"] = reel_url(j)
             j["posted_at"] = posted_at(j)
     pages = cfg.load_pages()

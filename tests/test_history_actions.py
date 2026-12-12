@@ -127,7 +127,8 @@ def test_6_repost_cancelled_and_refused_states():
 def test_7_ui_buttons():
     html = (Path(pub.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
     assert 'id="hDelAll"' in html and "data-hdel" in html and "data-hre" in html
-    assert "Xóa dòng log này?" in html and "Chỉ xóa hiển thị trong app, không xóa Reel đã đăng trên Facebook" in html
+    assert "Xóa dòng này khỏi Lịch sử?" in html and "Reel trên Facebook vẫn còn nguyên, KHÔNG bị xóa" in html
+    assert "Chỉ xóa dòng hiển thị trong app, không xóa gì trên Facebook" in html
     assert "REPOST_ST = ['CANCELLED','FAILED']" in html
     assert "/api/history/delete-filtered" in html and "/api/history/repost" in html
 

@@ -92,7 +92,7 @@ def test_3_list_wait_and_ready():
     lst = links.list_for_day("2026-12-09")
     st = {r["code"]: r["status"] for r in lst["rows"]}
     assert st == {"9.12.1": "Sẵn sàng đăng", "9.12.2": "Chờ link"} and lst["waiting"] == 1 and lst["ready"] == 1
-    assert links.remove(PAGE["drive_folder"], "9.12.1")["ok"]
+    assert links.delete_post(PAGE["drive_folder"], "9.12.1")["ok"]
     assert {r["code"]: r["status"] for r in links.list_for_day("2026-12-09")["rows"]}["9.12.1"] == "Chờ link"
 
 
@@ -311,6 +311,50 @@ def test_5_no_txt_reader_left():
     assert 'data-fold="links"' in ui and 'id="lkText"' in ui and 'id="lkUrl"' not in ui and "/api/links" in ui
     assert 'data-fold="trytxt"' not in ui and "/api/parse-txt" not in ui and "File txt" not in ui
     assert "data-golink" in ui                                    # Cần xử lý: nút Dán link
+
+
+def test_9_delete_post_cancels_schedule_keeps_clip_back_to_wait_link():
+    """Xóa bài đẩy nhầm: lưu link -> lịch tạo bài -> Xóa bài -> biến mất khỏi Hàng chờ, clip về Chờ link,
+    tới giờ hẹn cũ không đăng; không gọi rclone (clip Drive giữ nguyên). Bài đã đăng: không xóa ở Hàng chờ."""
+    from app import library
+    DRIVE["done"].append({"Name": "11.12.1_hook.mp4", "IsDir": False, "ID": "clip-9", "ModTime": "t", "Size": 4096})
+    seed_clips(PAGE["drive_folder"], {"11.12.1": "clip-9"})
+    clock = [datetime(2026, 12, 11, 5, 0, tzinfo=db.VN_TZ)]
+    sch._now = lambda: clock[0]
+    pub._now = lambda: clock[0]
+    sch.make_plan(clock[0])
+    assert links.save(PAGE["drive_folder"], "11.12.1", SHORT)["ok"]
+    p2 = next(x for x in db.plan_for_day("2026-12-11") if x["session"] == 1)
+    clock[0] = pub._parse(p2["planned_at"]) - timedelta(minutes=20)
+    sch.tick()
+    p2 = next(x for x in db.plan_for_day("2026-12-11") if x["session"] == 1)
+    assert p2["status"] == sch.QUEUED and p2["job_id"]
+    jid = p2["job_id"]
+    row = next(x for x in links.list_for_day("2026-12-11")["rows"] if x["code"] == "11.12.1")
+    assert row["can_delete"] and row["planned_full"]
+    n_ls = len(LSJSON)
+    r = links.delete_post(PAGE["drive_folder"], "11.12.1")
+    assert r["ok"] and "Clip trên Drive giữ nguyên" in r["message"], r
+    assert len(LSJSON) == n_ls                                          # không đụng Drive
+    assert db.get_job(jid)["status"] == pub.CANCELLED and db.get_link(PAGE["drive_folder"], "11.12.1") is None
+    row = next(x for x in links.list_for_day("2026-12-11")["rows"] if x["code"] == "11.12.1")
+    assert row["status"] == "Chờ link" and not row["url"] and not row["can_delete"]
+    c = next(x for x in db._q("SELECT * FROM drive_clips WHERE drive_id='clip-9'"))
+    assert library._queue_state(dict(c), library._queue_info())["queue"] == "WAIT_LINK"
+    # tới đúng giờ hẹn cũ: không đăng, không tạo lại bài
+    clock[0] = pub._parse(p2["planned_at"]) + timedelta(minutes=1)
+    sch.tick()
+    pub.publisher.run_due_once()
+    assert db.get_job(jid)["status"] == pub.CANCELLED
+    assert not [j for j in db.list_jobs() if j["code"] == "11.12.1" and j["status"] != pub.CANCELLED]
+    assert next(x for x in db.plan_for_day("2026-12-11") if x["session"] == 1)["status"] == sch.WAIT_LINK
+    # bài đã đăng: không xóa ở Hàng chờ (chỉ xóa dòng Lịch sử, không xóa Reel)
+    db.update_job(jid, status=pub.POSTED)
+    r = links.delete_post(PAGE["drive_folder"], "11.12.1")
+    assert not r["ok"] and "không xóa Reel" in r["message"]
+    db.update_job(jid, status=pub.CANCELLED)
+    h = Path("app/static/index.html").read_text(encoding="utf-8")
+    assert "Xóa bài" in h and "Giờ hẹn" in h and "Reel trên Facebook vẫn còn nguyên, KHÔNG bị xóa" in h
 
 
 if __name__ == "__main__":

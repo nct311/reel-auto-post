@@ -33,6 +33,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "drive_remote": "muse-drive",
     "drive_path": "FreeTraffic",
     "scan_interval_min": 3,
+    "scan_fast_sec": 45,   # quét nhanh clip mới trong .done (30-60 giây)
+    # đăng qua trình duyệt để có giỏ hàng (Page tự bật): chờ gợi ý giỏ tối đa N giây, khung đăng Reel của Page
+    "browser_cart_wait_sec": 60,
+    "browser_reel_url": "https://business.facebook.com/latest/reels_composer/?asset_id={page_id}",
+    "browser_headless": False,
     "skip_folders": [".log-tool", ".raw", "1.Ảnh Mẫu", "2.Template",
                      "3.Hướng dẫn tạo outfit", "Huong dan FreeTraffic"],
     "meta_app_id": "",

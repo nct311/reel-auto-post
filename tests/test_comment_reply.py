@@ -98,7 +98,9 @@ def test_2_new_comment_public_reply_then_private_sets():
     assert scan() == 1
     assert [x[1] for x in posts() if x[0] == "PARAMS"] == ["v27.0/122129_1/comments"]
     params = next(x[2] for x in posts() if x[0] == "PARAMS")
-    assert params["message"] == "Mình đã gửi đủ link vào inbox cho bạn rồi nhé ❤️"
+    assert params["message"] == ("Mình đã gửi đủ link vào inbox cho bạn rồi nhé ❤️\n❤️ SET 1:\n"
+                                 "👉 Áo nâu: https://s.shopee.vn/A1\n👉 Chân váy: https://s.shopee.vn/A2\n"
+                                 "❤️ SET 2:\n👉 Mẫu phải: Áo trắng: https://s.shopee.vn/B1")   # rep công khai đủ Set
     msg = next(x for x in CALLS if x[0] == "POST" and x[1] == f"{PID}/messages")
     body = json.loads(msg[2].decode("utf-8"))
     assert body["recipient"] == {"comment_id": "122129_1"}
@@ -106,6 +108,21 @@ def test_2_new_comment_public_reply_then_private_sets():
                                        "❤️ SET 2:\n👉 Mẫu phải: Áo trắng: https://s.shopee.vn/B1")
     st = cr.status_for_job(job())
     assert "Đã rep 1 comment, đã nhắn riêng 1 khách" in st["text"]
+
+
+def test_2b_long_reply_split_one_set_per_comment_no_link_lost():
+    big = [{"set_no": n, "links": [{"name": f"Món {n}.{i}", "url": f"https://s.shopee.vn/S{n}x{i}"} for i in range(5)]}
+           for n in (1, 2, 3)]
+    link = {"sets_json": json.dumps(big, ensure_ascii=False)}
+    one = cr.public_parts(link)
+    assert len(one) == 1 and one[0].startswith(cr.PUBLIC_REPLY)
+    parts = cr.public_parts(link, limit=250)
+    assert len(parts) == 3 and parts[0].startswith(cr.PUBLIC_REPLY + "\n❤️ SET 1:")
+    assert parts[1].startswith("❤️ SET 2:") and parts[2].startswith("❤️ SET 3:")
+    urls = [f"https://s.shopee.vn/S{n}x{i}" for n in (1, 2, 3) for i in range(5)]
+    assert all(sum(u in p for p in parts) == 1 for u in urls)            # đủ link, không link nào bị cắt / lặp
+    tiny = cr.public_parts(link, limit=120)                               # 1 Set vẫn quá dài -> tách theo dòng
+    assert all(len(p) <= 120 for p in tiny) and all(sum(u in p for p in tiny) == 1 for u in urls)
 
 
 def test_3_never_twice_and_only_when_can_reply_privately():

@@ -68,6 +68,20 @@ def lsjson(path: str, timeout: int = 120, dirs_only: bool = False) -> tuple[list
     return json.loads(p.stdout or "[]"), warnings
 
 
+def lsjson_done_all(base: str, timeout: int = 50) -> list[dict[str, Any]]:
+    """Quét nhanh (12/12/2026): 1 lệnh liệt kê file trong .done của MỌI Page (chỉ tên/size/ID, không tải gì).
+    rclone lsjson -R --files-only --include "/*/.done/*" chỉ đi vào đúng folder .done cấp 2."""
+    p = _run(["lsjson", base, "-R", "--files-only", "--no-mimetype", "--include", "/*/.done/*"], timeout)
+    if p.returncode != 0:
+        stderr = p.stderr or ""
+        tail = stderr.strip().splitlines()[-1] if stderr.strip() else f"mã thoát {p.returncode}"
+        raise RcloneError("RCLONE_LIST_FAILED", f"rclone lsjson lỗi: {tail}")
+    try:
+        return json.loads(p.stdout or "[]")
+    except ValueError:
+        raise RcloneError("RCLONE_BAD_OUTPUT", "rclone trả danh sách không đọc được (mạng chập chờn?).") from None
+
+
 def copy_file(src: str, dest_dir: str, timeout: int = 120) -> None:
     """Tải đúng 1 file (clip khi đăng, hoặc 1 file txt) về thư mục tạm."""
     p = _run(["copy", src, dest_dir], timeout)

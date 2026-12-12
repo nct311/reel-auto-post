@@ -378,7 +378,12 @@ def test_emergency_stop_and_first_run_lock():
 def test_no_invented_pin_or_browser_automation():
     src = "\n".join(p.read_text(encoding="utf-8") for p in Path("app").glob("*.py"))
     assert not re.search(r"is_pinned\s*[\"']?\s*[:=]\s*[\"']?true|/pin\b|pin_comment", src, re.I)
-    assert not re.search(r"selenium|playwright|pyppeteer|webdriver", src, re.I)  # cấm mô phỏng trình duyệt
+    # 12/12/2026 chủ shop chọn đăng Reel qua trình duyệt để có giỏ hàng: CHỈ browser_post.py được dùng playwright,
+    # và file đó không đụng Botcake / ghim comment (vẫn cấm giả lập trình duyệt cho Botcake).
+    others = "\n".join(p.read_text(encoding="utf-8") for p in Path("app").glob("*.py") if p.name != "browser_post.py")
+    assert not re.search(r"selenium|playwright|pyppeteer|webdriver", others.replace("browser_post.", ""), re.I)
+    bsrc = Path("app/browser_post.py").read_text(encoding="utf-8")
+    assert not re.search(r"botcake|selenium|pyppeteer|webdriver|pin_comment", bsrc, re.I)
     assert "/video_reels" in src and "upload_phase" in src
 
 

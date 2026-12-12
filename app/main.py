@@ -123,7 +123,7 @@ def update_page(body: dict[str, Any] = Body(...)):
         if pid and not pid.isdigit():
             raise HTTPException(400, "page_id chỉ gồm chữ số.")
         page["page_id"] = pid
-    for key in ("enabled", "botcake_enabled", "botcake_auto", "comment_reply"):
+    for key in ("enabled", "botcake_enabled", "botcake_auto", "comment_reply", "browser_cart"):
         if key in body:
             page[key] = bool(body[key])
     if "slots" in body:
@@ -271,7 +271,7 @@ def links_draft(body: dict[str, Any] = Body(...)):
 
 @app.post("/api/links/delete")
 def links_delete(body: dict[str, Any] = Body(...)):
-    r = links.remove(str(body.get("page_folder", "")), str(body.get("code", "")))
+    r = links.delete_post(str(body.get("page_folder", "")), str(body.get("code", "")))   # hủy bài + lịch + link
     if not r["ok"]:
         raise HTTPException(400, r["message"])
     return r
@@ -394,6 +394,32 @@ def botcake_push_one(body: dict[str, Any] = Body(...)):
     if not r["ok"]:
         raise HTTPException(400, r["message"])
     return r
+
+
+def _browser_via(body_or_q: dict[str, Any]) -> dict[str, Any]:
+    from . import browser_post
+    page = next((p for p in cfg.load_pages() if p["drive_folder"] == str(body_or_q.get("page", ""))), None)
+    if not page:
+        raise HTTPException(404, "Không tìm thấy Page.")
+    via = browser_post.via_for_page(page)
+    if not via:
+        raise HTTPException(400, "Page chưa thuộc via nào - đổi token qua via trong Cài đặt trước.")
+    return via
+
+
+@app.post("/api/browser/login")
+def browser_login(body: dict[str, Any] = Body(...)):
+    """Mở Facebook bằng hồ sơ trình duyệt riêng của via - chủ shop tự đăng nhập (tool không gõ / lưu mật khẩu)."""
+    from . import browser_post
+    via = _browser_via(body)
+    return {**browser_post.open_login(via["id"]), "via": via["name"]}
+
+
+@app.get("/api/browser/status")
+def browser_status(page: str = ""):
+    from . import browser_post
+    via = _browser_via({"page": page})
+    return {**browser_post.login_status(via["id"]), "via": via["name"]}
 
 
 @app.post("/api/comment-reply/check")

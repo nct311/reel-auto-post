@@ -368,6 +368,12 @@ def replace_page_clips(page_folder: str, clips: list[dict[str, Any]], has_done: 
             conn.close()
 
 
+def page_clip_sig(page_folder: str) -> set[tuple[str, str, int]]:
+    """Dấu vết clip của 1 Page (id, tên, size) để biết lần quét có gì đổi không."""
+    return {(r["drive_id"], r["name"], int(r["size"] or 0))
+            for r in _q("SELECT drive_id, name, size FROM drive_clips WHERE page_folder=?", (page_folder,))}
+
+
 def page_scan_failed(page_folder: str, message: str) -> None:
     # Giữ nguyên clip đã quét lần trước (NFR-09), chỉ ghi lỗi.
     _q("INSERT INTO page_scan(page_folder, scanned_at, ok, has_done, message) VALUES (?,?,0,1,?) "

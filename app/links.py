@@ -30,7 +30,7 @@ NO_CLIP = "Page này chưa có video cho ngày/buổi đã chọn, không lưu �
 
 
 def no_clip_message(page_folder: str, code: str) -> str:
-    return (f"{NO_CLIP} (mã {code}). Nếu vừa thêm clip lên Drive, bấm Quét Drive ở Quản lý Page rồi lưu lại.")
+    return (f"{NO_CLIP} (mã {code}). Vừa thêm clip lên Drive thì chờ khoảng 1 phút - tool tự quét Drive và mở khóa.")
 
 
 def _page(folder: str) -> dict[str, Any] | None:
@@ -166,6 +166,61 @@ def remove(page_folder: str, code: str) -> dict[str, Any]:
     return {"ok": True, "message": f"Đã xóa link {code}. Bài về trạng thái Chờ link."}
 
 
+DELETABLE = ("QUEUED", "RETRY_WAIT", "HELD", "FAILED", "NEEDS_CHECK", "SIMULATED")
+
+
+def _post_jobs(page_folder: str, code: str) -> list[dict[str, Any]]:
+    return [j for j in db.list_jobs() if j["page_folder"] == page_folder and j["code"] == code
+            and j["status"] != "CANCELLED"]
+
+
+def delete_block(page_folder: str, code: str) -> str:
+    """Lý do KHÔNG xóa được bài khỏi Hàng chờ (rỗng = xóa được)."""
+    from . import publisher as pub
+    for j in _post_jobs(page_folder, code):
+        if j["status"] == pub.POSTING:
+            return "Bài đang đăng - chờ đăng xong rồi xóa trong Lịch sử."
+        if j["status"] in pub.POSTED_STATES or db.history_exists(j["clip_id"]):
+            return "Bài đã đăng lên Facebook - xóa dòng trong Lịch sử (chỉ xóa hiển thị, không xóa Reel)."
+        if j["step"] in pub.AFTER_FINISH + ("BROWSER_SUBMITTED",):
+            return "Bài đã gửi lệnh đăng, Reel có thể đã lên - kiểm tra Page trước, không xóa ở Hàng chờ."
+    return ""
+
+
+def delete_post(page_folder: str, code: str) -> dict[str, Any]:
+    """Xóa bài đẩy nhầm (12/12/2026): hủy bài trong Hàng chờ + lịch hẹn, xóa link Set + caption đã lưu.
+    Clip trên Drive giữ nguyên (không gọi rclone) -> clip quay về Chờ link. Bài đã đăng / đang đăng: không xóa ở đây."""
+    from . import publisher as pub
+    page = next((p for p in cfg.load_pages() if p["drive_folder"] == page_folder), None)
+    name = (page or {}).get("page_name", page_folder)
+    why = delete_block(page_folder, code)
+    if why:
+        return {"ok": False, "message": why}
+    jobs = [j for j in _post_jobs(page_folder, code) if j["status"] in DELETABLE]
+    lk = db.get_link(page_folder, code)
+    if not jobs and not lk:
+        return {"ok": False, "message": f"{code} - {name} chưa có bài / link để xóa."}
+    for j in jobs:
+        pub._set(j, pub.CANCELLED, error_code="DELETED_BY_USER",
+                 msg="Chủ shop xóa bài khỏi Hàng chờ Đăng - hủy lịch đăng, xóa link Set + caption (clip trên Drive giữ nguyên)")
+    if lk:
+        db.delete_link(page_folder, code)
+    ids = [j["id"] for j in jobs]
+    try:
+        d, m, sess = (int(x) for x in code.split("."))
+    except ValueError:
+        d = m = sess = 0
+    for r in db._q("SELECT day, page_folder, session, job_id FROM day_plan WHERE page_folder=? AND session=?",
+                   (page_folder, sess)):
+        if r["job_id"] in ids or r["day"].endswith(f"-{m:02d}-{d:02d}"):
+            db._q("UPDATE day_plan SET job_id=NULL, status='WAIT_LINK', checked_at=?, note=? "
+                  "WHERE day=? AND page_folder=? AND session=?",
+                  (db.now_iso(), "Đã xóa bài - chờ dán link lại.", r["day"], page_folder, sess))
+    log.info("POST_DELETED page=%s code=%s jobs=%s link=%s (clip Drive giữ nguyên)", page_folder, code, ids, bool(lk))
+    return {"ok": True, "message": f"Đã xóa bài {code} - {name}: hủy lịch đăng, xóa link Set và caption. "
+                                   "Clip trên Drive giữ nguyên, quay về Chờ link."}
+
+
 def list_for_day(day: str) -> dict[str, Any]:
     """Mọi Page đang bật x buổi của Page cho ngày đó: Chờ link / Sẵn sàng đăng (+ caption xem trước)."""
     d = datetime.strptime(day, "%Y-%m-%d")
@@ -216,6 +271,7 @@ def list_for_day(day: str) -> dict[str, Any]:
             open_job = js in (pub.QUEUED, pub.RETRY_WAIT)
             row["can_reschedule"] = (not job or open_job) and pr.get("status") != "ALREADY_POSTED"
             row["can_post_now"] = bool(lk) and bool(row.get("caption_ok")) and row["can_reschedule"]
+            row["can_delete"] = (bool(lk) or (bool(job) and js in DELETABLE)) and not delete_block(p["drive_folder"], code)
             rows.append(row)
     return {"day": day, "rows": rows, "waiting": sum(1 for r in rows if r["status"] == WAIT),
             "ready": sum(1 for r in rows if r["status"] == READY_LABEL)}

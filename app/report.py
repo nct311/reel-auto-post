@@ -106,6 +106,7 @@ def history(*, day_from: str = "", day_to: str = "", page: str = "", status: str
         if j["status"] in POSTED_SET and j.get("post_id") and not str(j["post_id"]).startswith("video:"):
             j["botcake"] = botcake_push.status_for(j["page_folder"], j["code"])
             j["comment_reply"] = comment_reply.status_for_job(j)
+            j["cart"] = pub.cart_info(j)
         out.append(j)
     total = len(out)
     pages = max(1, -(-total // per_page))

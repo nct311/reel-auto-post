@@ -2,7 +2,8 @@
 
 Chỉ dùng Graph API theo tài liệu Meta, token Page:
 - Đọc comment:        GET  /{post_id}/comments  (fields id, from, message, created_time, can_reply_privately)
-- Rep công khai:      POST /{comment_id}/comments  message=COMMENT_REPLY           (quyền pages_manage_engagement)
+- Rep công khai:      POST /{comment_id}/comments  message=câu mở đầu + đủ Set link (quyền pages_manage_engagement;
+                      dài quá thì nhiều comment liên tiếp, mỗi comment 1 Set)
 - Nhắn riêng 1 lần:   POST /{page_id}/messages  recipient={"comment_id": ...}      (quyền pages_messaging,
                       chỉ khi can_reply_privately = true, trong 7 ngày kể từ lúc comment - tài liệu Private Replies)
 Theo dõi mỗi bài 7 ngày sau khi đăng, quét mỗi SCAN_SEC giây. Bỏ comment của chính Page; mỗi comment chỉ xử lý
@@ -162,8 +163,45 @@ def list_comments(post_id: str, token: str, s: dict[str, Any], pages: int = 5) -
     return out
 
 
-def reply_public(comment_id: str, token: str, s: dict[str, Any]) -> str:
-    r = meta._post_form(f"{_ver(s)}/{comment_id}/comments", {"message": PUBLIC_REPLY, "access_token": token},
+COMMENT_MAX = 8000   # giới hạn độ dài 1 comment Facebook (để dư cho chắc)
+
+
+def set_blocks(link: dict[str, Any]) -> list[str]:
+    """Mỗi Set 1 khối "❤️ SET n:" + mỗi sản phẩm 1 dòng "👉 tên: link" - đúng tên + link đã nhập, không giá."""
+    out = []
+    for i, st in enumerate(botcake_push._sets(link), start=1):
+        lines = [f"❤️ SET {st['set_no'] or i}:"]
+        lines += [f"👉 {lk['name']}: {lk['url']}" if lk["name"] else f"👉 {lk['url']}" for lk in st["links"]]
+        out.append("\n".join(lines))
+    return out
+
+
+def public_parts(link: dict[str, Any], limit: int = COMMENT_MAX) -> list[str]:
+    """Rep công khai (12/12/2026): câu mở đầu + đủ Set link. Dài quá giới hạn thì chia nhiều comment liên tiếp,
+    mỗi comment 1 Set (comment đầu có câu mở đầu); 1 Set vẫn quá dài thì tách theo dòng - không cắt mất link."""
+    blocks = set_blocks(link)
+    full = "\n".join([PUBLIC_REPLY, *blocks])
+    if len(full) <= limit:
+        return [full]
+    parts: list[str] = []
+    for i, b in enumerate(blocks):
+        text = f"{PUBLIC_REPLY}\n{b}" if i == 0 else b
+        if len(text) <= limit:
+            parts.append(text)
+            continue
+        cur: list[str] = []
+        for ln in text.split("\n"):
+            if cur and len("\n".join([*cur, ln])) > limit:
+                parts.append("\n".join(cur))
+                cur = []
+            cur.append(ln)
+        if cur:
+            parts.append("\n".join(cur))
+    return parts or [PUBLIC_REPLY]
+
+
+def reply_public(comment_id: str, token: str, s: dict[str, Any], text: str = PUBLIC_REPLY) -> str:
+    r = meta._post_form(f"{_ver(s)}/{comment_id}/comments", {"message": text, "access_token": token},
                         int(s.get("http_timeout_sec", 30)))
     return str(r.get("id") or "")
 
@@ -220,13 +258,21 @@ def scan_one(w: dict[str, Any], page: dict[str, Any], token: str, s: dict[str, A
                   "VALUES (?,?,?,?,?,?)", (cid, jid, str(frm.get("id") or ""), str(frm.get("name") or ""),
                                            str(c.get("created_time") or ""), _fmt(_now())))
         got["new"] += 1
+        parts = public_parts(link)
+        sent = 0
         try:
-            rid = reply_public(cid, token, s)
-            db._q("UPDATE comment_seen SET reply_id=? WHERE comment_id=?", (rid or "ok", cid))
-            db._q("UPDATE comment_watch SET replied=replied+1 WHERE job_id=?", (jid,))
-            got["replied"] += 1
+            for part in parts:   # rep liên tiếp dưới đúng comment của khách, theo thứ tự Set
+                rid = reply_public(cid, token, s, part)
+                if sent == 0:
+                    db._q("UPDATE comment_seen SET reply_id=? WHERE comment_id=?", (rid or "ok", cid))
+                    db._q("UPDATE comment_watch SET replied=replied+1 WHERE job_id=?", (jid,))
+                    got["replied"] += 1
+                sent += 1
+            if len(parts) > 1:
+                log.info("COMMENT_REPLY_SPLIT page=%s comment=%s parts=%s", name, cid, len(parts))
         except meta.GraphError as e:
-            db._q("UPDATE comment_seen SET reply_error=? WHERE comment_id=?", (_err_code(e), cid))
+            db._q("UPDATE comment_seen SET reply_error=? WHERE comment_id=?",
+                  (_err_code(e) + (f" (gửi được {sent}/{len(parts)} phần)" if sent else ""), cid))
             problem = ("COMMENT_REPLY_" + _err_code(e),
                        _perm_text(page, list(NEED["reply"])) if _is_perm(e) else e.message)
             log.warning("COMMENT_REPLY_FAIL page=%s comment=%s code=%s", name, cid, _err_code(e))
