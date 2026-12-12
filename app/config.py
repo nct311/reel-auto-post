@@ -38,6 +38,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "browser_cart_wait_sec": 60,
     "browser_reel_url": "https://business.facebook.com/latest/reels_composer/?asset_id={page_id}",
     "browser_headless": False,
+    "browser_link_name": "Link giảm 20%",   # tên hiển thị biểu ngữ sản phẩm (ô Tên liên kết)
     "skip_folders": [".log-tool", ".raw", "1.Ảnh Mẫu", "2.Template",
                      "3.Hướng dẫn tạo outfit", "Huong dan FreeTraffic"],
     "meta_app_id": "",

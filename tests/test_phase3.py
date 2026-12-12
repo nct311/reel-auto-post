@@ -36,9 +36,10 @@ def cap_main(text):
 def test_caption_auto_from_link_name():
     c = build_caption(DOC, category=None, categories=CATS, seed="p|2.12.1")
     lines = c.text.split("\n")
-    main = "\n".join(lines[:1] + lines[2:])
-    assert c.ok and c.source == "AUTO" and "Áo len Cardigan" in c.opening
-    assert lines[1] == f"Link mua giảm 20%: {URL}" == link_line(c.main_link)    # dòng 2, ngay sau caption chính (chốt 11/12)
+    main = c.text
+    assert c.ok and c.source == "AUTO" and "Áo len Cardigan" in c.opening and c.main_link == URL
+    # 13/12/2026: caption không còn link Shopee - câu mở đầu + "Nhắn tin Page để nhận đủ link" + hashtag
+    assert lines[1] == "💬 Nhắn tin Page để nhận đủ link" and "Link mua" not in c.text
     assert lines[0] == c.opening and lines[-1].startswith("#")                  # hashtag ở cuối
     assert "http" not in main and len(main) == c.length < 150 and len(tags(c.text)) == 6
 
@@ -50,7 +51,7 @@ def test_30_auto_captions_unique_short_6_tags_no_price():
                           used_openings=used)
         assert c.ok, c.message
         assert c.length < 150 and len(cap_main(c.text)) == c.length, (c.length, c.text)
-        assert c.text.split("\n")[1] == "Link mua giảm 20%: " + c.main_link
+        assert "http" not in c.text and "Link mua" not in c.text
         t = tags(c.text)
         assert len(t) == 6 and t[:3] == ["#ShopeeVN", "#ShopeeFinds", "#ShopeeHaul"], t
         assert not PRICE_WORDS.search(c.opening), c.opening
@@ -68,7 +69,7 @@ def test_openings_have_no_price_or_promo():
 def test_long_product_name_shortened():
     d = linkdoc.from_link("https://s.shopee.vn/LONG1", "Đầm " + "rất " * 30 + "dài")
     c = build_caption(d, category=None, categories=CATS, seed="s")
-    assert c.ok and c.length < 150 and c.text.split("\n")[1] == "Link mua giảm 20%: https://s.shopee.vn/LONG1"
+    assert c.ok and c.length < 150 and "http" not in c.text and c.main_link == "https://s.shopee.vn/LONG1"
 
 
 def test_no_name_uses_generic_and_says_so():
@@ -84,7 +85,7 @@ def test_bad_hashtag_config():
 def test_comment_first_line_is_main_link():
     cm = build_comment(DOC)
     c = build_caption(DOC, category=None, categories=CATS, seed="p|2.12.1")
-    assert cm.split("\n", 1)[0] == c.text.split("\n")[1] == f"Link mua giảm 20%: {URL}"   # comment: dòng đầu
+    assert cm.split("\n", 1)[0] == link_line(c.main_link) == f"Link mua giảm 20%: {URL}"   # comment cũ: dòng đầu
     assert re.findall(r"https?://\S+", cm) == [URL, URL] and "Áo len Cardigan" in cm
 
 
@@ -99,8 +100,10 @@ def test_link_label_last_line_in_caption_first_line_in_comment():
     assert link_second("không có link") == "không có link"
     assert link_first(want) == old_first
     c = build_caption(DOC, category=None, categories=CATS, seed="p|2.12.1")
-    assert second_line_ok(c.text, c.main_link) and not first_line_ok(c.text, c.main_link)
+    assert not second_line_ok(c.text, c.main_link) and not first_line_ok(c.text, c.main_link)   # 13/12: không link
     assert first_line_ok(build_comment(DOC), c.main_link)
+    from app.caption import strip_link
+    assert strip_link(old_first) == strip_link(old_last) == "Set đồ xinh\n👇 Đủ link ở bình luận\n#a #b"
 
 
 # ---------------- Botcake ----------------

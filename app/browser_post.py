@@ -35,6 +35,17 @@ DONE_RE = re.compile(r"đã đăng|đã được đăng|đã chia sẻ|đang đ�
 CHECK_RE = re.compile(r"checkpoint|captcha|xác minh danh tính|xác nhận danh tính|confirm your identity|"
                       r"security check|kiểm tra bảo mật", re.I)
 DEFAULT_URL = "https://business.facebook.com/latest/reels_composer/?asset_id={page_id}"
+# 13/12/2026: biểu ngữ sản phẩm (liên kết tiếp thị) - theo đúng chữ chủ shop thấy trên giao diện Facebook.
+# Giao diện chưa kiểm chứng bằng tool -> mỗi bước chụp ảnh; không thấy đúng chữ thì báo lỗi, không bấm bừa.
+AFFIL_RE = re.compile(r"liên kết tiếp thị|tạo biểu ngữ sản phẩm|affiliate link|product banner", re.I)
+CUSTOM_RE = re.compile(r"^\s*(Tùy chỉnh|Tuỳ chỉnh|Customi[sz]e)\s*$", re.I)
+DIALOG_RE = re.compile(r"Thêm liên kết sản phẩm|Add product link", re.I)
+URL_LABEL_RE = re.compile(r"^\s*(URL|Liên kết|Link)\b", re.I)
+NAME_LABEL_RE = re.compile(r"Tên liên kết|Link name|Tên hiển thị", re.I)
+VALID_RE = re.compile(r"hợp lệ|đã xác minh|valid|verified", re.I)
+INVALID_RE = re.compile(r"không hợp lệ|không được hỗ trợ|không thể dùng|invalid|not supported", re.I)
+SAVE_RE = re.compile(r"^\s*(Lưu|Save)\s*$", re.I)
+LINK_NAME = "Link giảm 20%"
 
 # lỗi TRƯỚC khi bấm Đăng -> publisher đăng qua API thay thế
 NOT_LOGGED_IN = "FB_NOT_LOGGED_IN"
@@ -43,6 +54,11 @@ NO_CART = "CART_SUGGESTION_NOT_FOUND"
 UI_CHANGED = "FB_UI_NOT_FOUND"
 NO_BROWSER = "BROWSER_NOT_AVAILABLE"
 NO_LIB = "BROWSER_LIB_MISSING"
+# biểu ngữ sản phẩm (không chặn đăng, trừ khi Page đặt "dừng")
+NO_AFFIL = "BANNER_PROMPT_NOT_FOUND"
+LINK_NOT_OK = "BANNER_LINK_NOT_VERIFIED"
+BANNER_UI = "BANNER_UI_NOT_FOUND"
+BANNER_STOP = "BANNER_FAILED_PAGE_STOPS"
 # lỗi SAU khi bấm Đăng -> không đăng lại
 UNCONFIRMED = "BROWSER_POST_UNCONFIRMED"
 
@@ -52,6 +68,10 @@ REASON = {
     NO_CART: "Facebook không hiện gợi ý giỏ hàng cho link trong caption sau thời gian chờ",
     UI_CHANGED: "không tìm thấy nút / ô cần thao tác trên giao diện Facebook (giao diện có thể đã đổi)",
     NO_BROWSER: "máy không mở được Chrome / Edge để đăng qua trình duyệt",
+    NO_AFFIL: "Facebook không hiện dòng \"Bạn đang chia sẻ liên kết tiếp thị? Hãy tùy chỉnh liên kết...\" sau khi dán caption",
+    LINK_NOT_OK: "nhập link Shopee chính vào ô URL nhưng không thấy dấu tích xanh xác nhận link hợp lệ",
+    BANNER_UI: "không tìm thấy nút Tùy chỉnh / cửa sổ Thêm liên kết sản phẩm / ô URL / ô Tên liên kết / nút Lưu",
+    BANNER_STOP: "chưa gắn được biểu ngữ sản phẩm và Page đặt \"dừng, không đăng\" khi lỗi gắn link",
     NO_LIB: "bản cài chưa có thư viện điều khiển trình duyệt (Playwright) - tải bản Setup mới cài đè để dùng đăng qua "
             "trình duyệt (nút Cập nhật trong app chỉ thay code, không cài thêm thư viện)",
 }
@@ -187,13 +207,56 @@ def _wait_for(fn: Callable[[], Any], seconds: float, step: float = 1.0) -> Any:
     return None
 
 
+def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name: str,
+            s: dict[str, Any]) -> tuple[bool, str, str]:
+    """Gắn biểu ngữ sản phẩm. Trả (ok, mã lỗi, chi tiết). Chỉ bấm khi thấy đúng chữ / nút."""
+    if not main_link:
+        return False, LINK_NOT_OK, "bài chưa có link Shopee chính"
+    wait = int(s.get("browser_cart_wait_sec", 60))
+    if not _wait_for(lambda: _visible(pg.get_by_text(AFFIL_RE)), wait, 2):
+        return False, NO_AFFIL, f"chờ {wait} giây"
+    btn = _wait_for(lambda: _visible(pg.get_by_role("button", name=CUSTOM_RE)), 10, 1)
+    if not btn:
+        return False, BANNER_UI, "nút Tùy chỉnh"
+    btn.click()
+    dlg = _wait_for(lambda: _visible(pg.get_by_role("dialog").filter(has_text=DIALOG_RE)), 20, 1)
+    if not dlg:
+        return False, BANNER_UI, "cửa sổ Thêm liên kết sản phẩm"
+    shot(pg, "cua_so_them_lien_ket")
+    url_in = _visible(dlg.get_by_label(URL_LABEL_RE)) or _visible(dlg.locator("input[type=url]")) \
+        or _visible(dlg.get_by_role("textbox").first)
+    if not url_in:
+        return False, BANNER_UI, "ô URL"
+    url_in.fill(main_link)
+    ok = _wait_for(lambda: "bad" if _visible(dlg.get_by_text(INVALID_RE)) else
+                   (_visible(dlg.get_by_label(VALID_RE)) or _visible(dlg.get_by_role("img", name=VALID_RE))), 30, 1)
+    shot(pg, "da_nhap_url")
+    if not ok or ok == "bad":
+        return False, LINK_NOT_OK, "Facebook báo link không hợp lệ" if ok == "bad" else "chờ 30 giây"
+    name_in = _visible(dlg.get_by_label(NAME_LABEL_RE))
+    if not name_in:
+        return False, BANNER_UI, "ô Tên liên kết"
+    name_in.fill(link_name)
+    save = _visible(dlg.get_by_role("button", name=SAVE_RE))
+    if not save or not save.is_enabled():
+        return False, BANNER_UI, "nút Lưu"
+    save.click()
+    closed = _wait_for(lambda: not _visible(pg.get_by_role("dialog").filter(has_text=DIALOG_RE)), 20, 1)
+    shot(pg, "da_luu_bieu_ngu")
+    if not closed:
+        return False, BANNER_UI, "bấm Lưu nhưng cửa sổ Thêm liên kết sản phẩm không đóng"
+    return True, "", ""
+
+
 def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption: str,
-              s: dict[str, Any] | None = None, on_submit: Callable[[], None] | None = None) -> dict[str, Any]:
+              s: dict[str, Any] | None = None, on_submit: Callable[[], None] | None = None,
+              main_link: str = "", link_name: str = LINK_NAME, on_banner_fail: str = "post") -> dict[str, Any]:
     """Trả về {"ok", "submitted", "cart", "code", "message", "shots"}.
     submitted=True nghĩa là ĐÃ bấm Đăng (dù xác nhận được hay không) -> publisher không được đăng lại qua API."""
     s = s or cfg.load_settings()
     via = via_for_page(page)
-    out: dict[str, Any] = {"ok": False, "submitted": False, "cart": False, "code": "", "message": "", "shots": []}
+    out: dict[str, Any] = {"ok": False, "submitted": False, "cart": False, "banner": False, "banner_code": "",
+                           "banner_message": "", "code": "", "message": "", "shots": []}
     if not via:
         out.update(code=NOT_LOGGED_IN, message="Page chưa thuộc via nào (chưa đổi token qua via) - "
                                                + REASON[NOT_LOGGED_IN])
@@ -260,18 +323,17 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 box.click()
                 pg.keyboard.insert_text(caption)
                 shot(pg, "da_dan_caption")
-                # 3. chờ gợi ý giỏ hàng
-                wait = int(s.get("browser_cart_wait_sec", 60))
-                cart = _wait_for(lambda: _visible(pg.get_by_role("button", name=CART_RE))
-                                 or _visible(pg.get_by_role("checkbox", name=CART_RE))
-                                 or _visible(pg.get_by_text(CART_RE)), wait, 2)
-                if not cart:
-                    return fail(pg, NO_CART, f"chờ {wait} giây")
-                cart.click()
-                time.sleep(3)
-                shot(pg, "da_chon_gio_hang")
-                out["cart"] = True
-                log.info("BROWSER_CART_CHOSEN job=%s page=%s", job["id"], page.get("page_name"))
+                # 3. biểu ngữ sản phẩm: Tùy chỉnh -> URL link chính -> dấu tích xanh -> Tên liên kết -> Lưu
+                ok_b, bcode, bdetail = _banner(pg, shot, main_link, link_name, s)
+                out.update(banner=ok_b, cart=ok_b, banner_code=bcode,
+                           banner_message="" if ok_b else REASON.get(bcode, bcode) + (f" ({bdetail})" if bdetail else ""))
+                if ok_b:
+                    log.info("BROWSER_BANNER_OK job=%s page=%s name=%r", job["id"], page.get("page_name"), link_name)
+                else:
+                    log.warning("BROWSER_BANNER_FAIL job=%s page=%s code=%s %s", job["id"], page.get("page_name"),
+                                bcode, bdetail[:80])
+                    if on_banner_fail == "stop":
+                        return fail(pg, BANNER_STOP, out["banner_message"])
                 # 4. Tiếp -> Đăng
                 for _ in range(4):
                     nxt = _visible(pg.get_by_role("button", name=NEXT_RE))
@@ -292,7 +354,9 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 shot(pg, "sau_khi_dang")
                 if not ok:
                     return fail(pg, UNCONFIRMED, "không thấy thông báo đăng xong")
-                out.update(ok=True, code="BROWSER_POSTED", message="Đã đăng qua trình duyệt, đã chọn giỏ hàng trước khi đăng.")
+                out.update(ok=True, code="BROWSER_POSTED",
+                           message="Đã đăng qua trình duyệt" + (f", đã gắn biểu ngữ sản phẩm \"{link_name}\"." if out["banner"]
+                                                                 else f" - CHƯA gắn được biểu ngữ sản phẩm: {out['banner_message']}."))
                 log.info("BROWSER_POSTED job=%s page=%s", job["id"], page.get("page_name"))
                 return out
             finally:

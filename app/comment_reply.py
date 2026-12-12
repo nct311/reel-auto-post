@@ -186,10 +186,16 @@ def set_blocks(link: dict[str, Any]) -> list[str]:
     return out
 
 
+# Tài liệu Meta (/{object-id}/comments, Publishing): Page chỉ nhắc tên TRANG khác bằng "@[page-id]" (cần duyệt
+# tính năng Mentioning); KHÔNG có cách gắn thẻ cá nhân người comment. Gõ chữ "@tên" không phải gắn thẻ, Facebook
+# không gửi thông báo -> tool KHÔNG gõ "@tên" (13/12/2026), Lịch sử báo rõ không gắn thẻ được.
+NO_TAG = ("Không gắn thẻ được người comment: tài liệu Graph API chỉ cho Page nhắc tên Trang khác (@[page-id], cần Meta "
+          "duyệt), không có cách gắn thẻ cá nhân - câu rep nằm ngay dưới comment của khách")
+
+
 def opening(name: str = "") -> str:
-    """Câu mở đầu rep công khai. Tên khách là chữ thường (Graph API không có cách gắn thẻ cá nhân)."""
-    nm = " ".join(str(name or "").split())
-    return f"{'@' + nm + ' ' if nm else ''}{PUBLIC_REPLY} {INBOX_HINT}"
+    """Câu mở đầu rep công khai - không gõ "@tên" (không phải gắn thẻ thật, xem NO_TAG)."""
+    return f"{PUBLIC_REPLY} {INBOX_HINT}"
 
 
 def public_parts(link: dict[str, Any], limit: int = COMMENT_MAX, name: str = "") -> list[str]:
@@ -472,7 +478,7 @@ def status_for_job(job: dict[str, Any]) -> dict[str, Any] | None:
             return {"state": "off", "text": "Trả lời bình luận: đang tắt cho Page này (bật trong Bảng Page)"}
         return None
     w = dict(rows[0])
-    counts = f"Đã rep {w['replied']} comment, đã nhắn riêng {w['messaged']} khách"
+    counts = f"Đã rep {w['replied']} comment, đã nhắn riêng {w['messaged']} khách · {NO_TAG}"
     if w.get("error_code"):
         return {"state": "error", "code": w["error_code"], "replied": w["replied"], "messaged": w["messaged"],
                 "text": f"Trả lời bình luận: Lỗi mã {w['error_code']} · {w.get('error') or ''} · {counts}"}

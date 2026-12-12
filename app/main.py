@@ -126,6 +126,8 @@ def update_page(body: dict[str, Any] = Body(...)):
     for key in ("enabled", "botcake_enabled", "botcake_auto", "comment_reply", "browser_cart"):
         if key in body:
             page[key] = bool(body[key])
+    if "browser_banner_fail" in body:   # khi chưa gắn được biểu ngữ sản phẩm: "post" (mặc định) | "stop"
+        page["browser_banner_fail"] = "stop" if body["browser_banner_fail"] == "stop" else "post"
     if "slots" in body:
         slots = sorted({int(x) for x in body["slots"] if int(x) in (1, 2)})
         page["slots"] = slots

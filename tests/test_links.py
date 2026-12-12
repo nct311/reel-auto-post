@@ -78,9 +78,10 @@ def test_2_save_validates_and_builds_caption():
     r = links.save(PAGE["drive_folder"], "9.12.1", SHORT)
     assert r["ok"] and r["status"] == "Sẵn sàng đăng" and r["product_name"] == "Áo len Cardigan cổ chữ V"
     lines = r["caption"].split("\n")
-    assert lines[1] == f"Link mua giảm 20%: {LONG}"      # 11/12: dòng link ngay sau dòng đầu, link DÀI, trước hashtag
-    assert SHORT not in r["caption"] and lines[-1].startswith("#")
-    main = "\n".join(lines[:1] + lines[2:])
+    # 13/12/2026: caption không còn link Shopee - câu mở đầu + "Nhắn tin Page để nhận đủ link" + hashtag
+    assert len(lines) == 3 and lines[1] == "💬 Nhắn tin Page để nhận đủ link" and lines[-1].startswith("#")
+    assert "shopee.vn" not in r["caption"] and "Link mua" not in r["caption"]
+    main = r["caption"]
     assert len(main) == r["caption_len"] < 150 and len(r["hashtags"]) == 6 and "Áo len Cardigan" in main
     assert r["comment"].startswith(f"Link mua giảm 20%: {LONG}")
     row = db.get_link(PAGE["drive_folder"], "9.12.1")
@@ -156,7 +157,7 @@ def test_6_paste_sets_block_splits_and_builds_comment():
             {"set_no": 3, "links": [{"name": "Quần jean ống rộng", "url": "https://s.shopee.vn/DDD444"}]}]
     assert r["sets"] == want and r["set_count"] == 3 and r["link_count"] == 4
     assert r["url"] == SHORT and r["product_name"] == "Áo len Cardigan cổ chữ V"   # link chính = đầu Set 1
-    assert r["caption"].split("\n")[1] == f"Link mua giảm 20%: {LONG}"
+    assert "Link mua" not in r["caption"] and "shopee.vn" not in r["caption"]
     assert r["comment"] == (f"Link mua giảm 20%: {LONG}\n\nSet 1:\nÁo mẫu trái: {SHORT}\n"
                             "Áo mẫu phải: https://s.shopee.vn/BBB222\n\nSet 2:\nÁo chấm bi: https://s.shopee.vn/CCC333\n\n"
                             "Set 3:\nQuần jean ống rộng: https://s.shopee.vn/DDD444")
@@ -228,8 +229,8 @@ def test_7_real_post_sends_cart_comment_once():
         # khởi động lại / đối chiếu lại / đăng lại bài cùng Reel: không đăng comment lần 2
         pub._after_finish(db.get_job(e["job"]["id"]), {**SETTINGS, "dry_run": False}, "tok")
         assert sent["n"] == 1
-        assert sent["caption"].split("\n")[1] == f"Link mua giảm 20%: {LONG}"   # caption lên FB: dòng 2, link dài
-        assert sent["caption"].split("\n")[-1].startswith("#") and "s.shopee.vn" not in sent["caption"]
+        assert "shopee.vn" not in sent["caption"] and "Link mua" not in sent["caption"]   # caption lên FB không có link
+        assert sent["caption"].split("\n")[-1].startswith("#")
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():
@@ -263,7 +264,7 @@ def test_8_manual_caption_edit_save_and_post_exact():
 
     # 3) sửa tay: thêm chữ, đổi hashtag
     mine = "Set đồ đi chơi cuối tuần siêu xinh 💖\n👇 Đủ link ở bình luận\n#ShopeeVN #OOTD #AoLen #DiChoi"
-    mine_cap = "Set đồ đi chơi cuối tuần siêu xinh 💖\nLink mua giảm 20%: " + LONG + "\n👇 Đủ link ở bình luận\n#ShopeeVN #OOTD #AoLen #DiChoi"
+    mine_cap = "Set đồ đi chơi cuối tuần siêu xinh 💖\n👇 Đủ link ở bình luận\n#ShopeeVN #OOTD #AoLen #DiChoi"   # không link
     r = links.save(folder, code, SETS_TEXT, mine)
     assert r["ok"] and r["caption_manual"] and r["caption_main"] == mine
     assert r["caption"] == mine_cap

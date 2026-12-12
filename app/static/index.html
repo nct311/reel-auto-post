@@ -320,13 +320,14 @@
       <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBuCheck">Kiểm tra lại token</button><button class="btn-secondary" id="pmBuDel">Xóa token</button></div>
       <label style="display:block;margin-top:8px"><input type="checkbox" id="pmBcAuto"> Tự đẩy lên Botcake sau khi đăng (tạo flow + keyword và bật)</label>
       <label style="display:block;margin-top:8px"><input type="checkbox" id="pmCr"> Tool tự trả lời bình luận Reel (7 ngày sau khi đăng): rep công khai + nhắn riêng đủ Set link cho người comment</label>
-      <label style="display:block;margin-top:8px"><input type="checkbox" id="pmBr"> Đăng qua trình duyệt để có giỏ hàng (thay cho đăng qua API)</label>
+      <label style="display:block;margin-top:8px"><input type="checkbox" id="pmBr"> Đăng qua trình duyệt để gắn biểu ngữ sản phẩm "Link giảm 20%" (thay cho đăng qua API)</label>
       <div id="pmBrBox" class="small" style="margin:2px 0 0 22px">
         <div style="color:var(--red)">⚠ Chậm hơn đăng qua API và dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện). Chỉ bật cho Page thật sự cần giỏ hàng.</div>
-        <div class="muted">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption, chờ Facebook hiện gợi ý giỏ hàng rồi bấm chọn trước khi Đăng. Không thấy gợi ý giỏ / chưa đăng nhập / Facebook bắt kiểm tra thì KHÔNG đăng qua trình duyệt - đăng qua API như cũ và Lịch sử ghi lý do.</div>
+        <div class="muted">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption có link Shopee chính, chờ dòng "Bạn đang chia sẻ liên kết tiếp thị?" rồi bấm Tùy chỉnh, nhập link chính vào ô URL, chờ dấu tích xanh, nhập tên "Link giảm 20%", bấm Lưu, rồi mới Tiếp và Đăng. Chưa đăng nhập / Facebook bắt kiểm tra tài khoản thì đăng qua API như cũ, Lịch sử ghi lý do.</div>
+        <div class="row" style="margin-top:4px"><span>Khi chưa gắn được biểu ngữ sản phẩm:</span> <select id="pmBrFail"><option value="post">Vẫn đăng Reel, báo lỗi gắn link (mặc định)</option><option value="stop">Dừng, không đăng bài đó</option></select></div>
         <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBrLogin">Mở Facebook để đăng nhập (via của Page)</button> <span id="pmBrSt" class="muted"></span></div>
       </div>
-      <div id="pmCrInfo" class="small muted" style="margin:2px 0 0 22px">Cần token Page có quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement, pages_messaging. Khi bật, tắt mục Bình luận của Page này trong Botcake để không trả lời 2 lần.<br>Quét comment mỗi 30 giây trong 24 giờ đầu sau khi đăng, thưa dần sau đó (chưa dùng webhook: tool chạy trên máy, Meta chỉ gửi webhook tới địa chỉ HTTPS công khai). Câu rep có tên khách ở đầu (chữ thường - Facebook không cho Page gắn thẻ cá nhân qua API) và nhắc khách xem mục Tin nhắn chờ.</div>
+      <div id="pmCrInfo" class="small muted" style="margin:2px 0 0 22px">Cần token Page có quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement, pages_messaging. Khi bật, tắt mục Bình luận của Page này trong Botcake để không trả lời 2 lần.<br>Quét comment mỗi 30 giây trong 24 giờ đầu sau khi đăng, thưa dần sau đó (chưa dùng webhook: tool chạy trên máy, Meta chỉ gửi webhook tới địa chỉ HTTPS công khai). Câu rep nằm ngay dưới comment của khách và nhắc khách xem mục Tin nhắn chờ. Không gắn thẻ (nhắc tên) được người comment: Graph API chỉ cho Page nhắc tên Trang khác, không có cách gắn thẻ cá nhân.</div>
       <div class="row" style="margin-top:14px;justify-content:flex-end">
         <button class="btn-danger" id="pmDel" style="margin-right:auto">Xóa Page khỏi app</button>
         <button class="btn-secondary" id="pmCancel">Hủy</button>
@@ -715,7 +716,7 @@ function openPageModal(f){
   $('#pmTitle').textContent = 'Cài đặt: ' + p.page_name;
   $('#pmId').value = p.page_id || '';
   const sl = p.slots || [1,2];
-  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true; $('#pmBr').checked = p.browser_cart === true; pmBrStatus();
+  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true; $('#pmBr').checked = p.browser_cart === true; $('#pmBrFail').value = p.browser_banner_fail === 'stop' ? 'stop' : 'post'; pmBrStatus();
   const ti = p.token_info || {};
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
@@ -773,7 +774,7 @@ async function pmBrStatus(){
   } catch(e){ $('#pmBrSt').textContent = e.message; }
 }
 $('#pmBr').onchange = () => {
-  if($('#pmBr').checked && !confirm('Bật đăng qua trình duyệt cho Page này?\n\n- Chậm hơn đăng qua API.\n- Dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện Facebook).\n- Không thấy gợi ý giỏ hàng thì tool đăng qua API như cũ, Lịch sử ghi rõ lý do.\n\nCần đăng nhập Facebook cho via 1 lần (nút bên dưới).')) $('#pmBr').checked = false;
+  if($('#pmBr').checked && !confirm('Bật đăng qua trình duyệt cho Page này?\n\n- Chậm hơn đăng qua API.\n- Dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện Facebook).\n- Không gắn được biểu ngữ sản phẩm thì làm theo lựa chọn bên dưới (mặc định vẫn đăng), Lịch sử ghi rõ lý do.\n\nCần đăng nhập Facebook cho via 1 lần (nút bên dưới).')) $('#pmBr').checked = false;
 };
 $('#pmBrLogin').onclick = e => busy(e.target, async () => {
   const r = await api('/api/browser/login', {method:'POST', body: JSON.stringify({page: pmFolder})});
@@ -784,7 +785,7 @@ $('#pmSave').onclick = e => busy(e.target, async () => {
   const slots = [$('#pmS1').checked && 1, $('#pmS2').checked && 2].filter(Boolean);
   const p = pagesData.find(x => x.drive_folder === pmFolder);
   if(p.enabled !== false && !slots.length){ toast('Page đang bật phải có ít nhất 1 buổi.'); return; }
-  await api('/api/pages/update', {method:'POST', body: JSON.stringify({drive_folder: pmFolder, page_id: $('#pmId').value, slots, botcake_enabled: $('#pmBc').checked, botcake_auto: $('#pmBcAuto').checked, comment_reply: $('#pmCr').checked, browser_cart: $('#pmBr').checked})});
+  await api('/api/pages/update', {method:'POST', body: JSON.stringify({drive_folder: pmFolder, page_id: $('#pmId').value, slots, botcake_enabled: $('#pmBc').checked, botcake_auto: $('#pmBcAuto').checked, comment_reply: $('#pmCr').checked, browser_cart: $('#pmBr').checked, browser_banner_fail: $('#pmBrFail').value})});
   if($('#pmCr').checked && p.comment_reply !== true){   // vừa bật: báo ngay nếu token thiếu quyền
     const ck = await api('/api/comment-reply/check', {method:'POST', body: JSON.stringify({page: pmFolder})}).catch(e => ({ok:false, message:e.message}));
     if(!ck.ok || !ck.checked) dlg(`<h2>Trả lời bình luận - ${esc(p.page_name)}</h2><p class="small" style="color:var(${ck.ok?'--sub':'--red'})">${esc(ck.message)}</p>`, [{label:'Đóng'}]);

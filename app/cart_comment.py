@@ -21,6 +21,10 @@ from . import meta_client as meta
 from .logs import log
 
 COMMENT_MAX = 8000
+LABEL = "Comment link đầu tiên"
+# Tài liệu Meta (Comment node, Updating): POST /{comment-id} chỉ sửa được attachment_*, is_hidden, message - KHÔNG có
+# trường ghim comment. (is_pinned của Page Post là ghim BÀI, không phải comment.) -> tool không ghim, báo ghim tay.
+NO_PIN = "API không ghim được comment (Graph API không có lệnh ghim comment) - cần ghim tay trên Facebook nếu muốn"
 NOT_READY_TRIES, NOT_READY_WAIT = 5, 30
 POSTED, SENDING, FAILED, NO_LINK, OFF = "POSTED", "SENDING", "FAILED", "NO_LINK", "OFF"
 
@@ -138,20 +142,20 @@ def status_text(job: dict[str, Any]) -> dict[str, Any]:
     if s == POSTED:
         extra = f" ({st.get('total')} comment, mỗi comment 1 Set)" if int(st.get("total") or 1) > 1 else ""
         return {"state": "posted", "at": at,
-                "text": f"Comment kích hoạt giỏ: Đã đăng lúc {when}{extra}. Giỏ hàng có hiện hay không do Facebook quyết "
-                        "định - tool không đọc được giỏ qua API, mở Reel bằng tài khoản khách để kiểm tra."}
+                "text": f"{LABEL}: Đã đăng lúc {when}{extra} · {NO_PIN}. Giỏ hàng có hiện hay không do Facebook quyết "
+                        "định - tool không đọc được giỏ qua API."}
     if s == FAILED:
         return {"state": "error", "code": st.get("code"), "can_retry": not st.get("sent"),
-                "text": f"Comment kích hoạt giỏ: Lỗi mã {st.get('code')} lúc {when} - {st.get('message', '')}"
+                "text": f"{LABEL}: Lỗi mã {st.get('code')} lúc {when} - {st.get('message', '')}"
                         + (f" (đã gửi {st.get('sent')}/{st.get('total')} phần)" if st.get("sent") else "")
                         + " · Chưa kích hoạt được giỏ hàng."}
     if s == SENDING:
-        return {"state": "unsure", "text": f"Comment kích hoạt giỏ: đang gửi lúc {when} thì tool dừng - chưa rõ Meta đã "
+        return {"state": "unsure", "text": f"{LABEL}: đang gửi lúc {when} thì tool dừng - chưa rõ Meta đã "
                                            "nhận chưa, tool không gửi lại để tránh trùng. Mở Reel kiểm tra."}
     if s == "WAIT":
-        return {"state": "waiting", "text": "Comment kích hoạt giỏ: chờ Facebook xử lý xong video rồi đăng."}
+        return {"state": "waiting", "text": f"{LABEL}: chờ Facebook xử lý xong video rồi đăng."}
     if s == NO_LINK:
-        return {"state": "no_link", "text": "Comment kích hoạt giỏ: không đăng - bài chưa có link Set."}
+        return {"state": "no_link", "text": f"{LABEL}: không đăng - bài chưa có link Set."}
     if post_id and meta.FULL_POST_ID.match(post_id):
-        return {"state": "none", "text": "Comment kích hoạt giỏ: chưa đăng."}
+        return {"state": "none", "text": f"{LABEL}: chưa đăng."}
     return {"state": "none", "text": ""}

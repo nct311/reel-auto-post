@@ -55,6 +55,7 @@ CART_API_TEXT = ("Giỏ hàng: Reel đăng qua API nên không gắn được gi
 
 CART_BROWSER = "CART_BROWSER_CHOSEN"   # đăng qua trình duyệt, tool đã bấm chọn gợi ý giỏ hàng trước khi Đăng
 CART_FALLBACK = "CART_FALLBACK"         # "CART_FALLBACK:<mã>" - trình duyệt không được, đã đăng qua API (không giỏ)
+BANNER_FAIL = "BANNER_FAIL"             # "BANNER_FAIL:<mã>" - đã đăng qua trình duyệt nhưng CHƯA gắn được biểu ngữ
 
 
 def cart_info(job: dict[str, Any]) -> dict[str, str]:
@@ -62,10 +63,17 @@ def cart_info(job: dict[str, Any]) -> dict[str, str]:
     cs = str(job.get("cart_status") or "")
     if cs == CART_DONE:
         return {"state": "done", "text": "Giỏ hàng: đã gắn (xác nhận tay)."}
+    name = str(cfg.load_settings().get("browser_link_name") or browser_post.LINK_NAME)
     if cs == CART_BROWSER:
-        return {"state": "browser", "text": "Giỏ hàng: đăng qua trình duyệt, tool đã bấm chọn gợi ý giỏ hàng của Facebook "
-                                            "trước khi Đăng (ảnh chụp từng bước trong logs/browser_shots) - mở Reel bằng "
-                                            "tài khoản khách để chắc chắn giỏ hiện."}
+        return {"state": "browser", "text": f"Biểu ngữ sản phẩm: đã gắn \"{name}\" (đăng qua trình duyệt - tool đã nhập link "
+                                            "Shopee chính, thấy dấu tích xanh và bấm Lưu trước khi Đăng; ảnh từng bước trong "
+                                            "logs/browser_shots). Nhãn hoa hồng do Facebook xét - mở Reel bằng tài khoản khách "
+                                            "để chắc chắn."}
+    if cs.startswith(BANNER_FAIL):
+        code = cs.split(":", 1)[1] if ":" in cs else ""
+        return {"state": "fallback", "code": code,
+                "text": f"Biểu ngữ sản phẩm: CHƯA gắn được (mã {code}: {browser_post.REASON.get(code, code)}). Reel vẫn "
+                        "đăng qua trình duyệt theo cài đặt Page."}
     if cs.startswith(CART_FALLBACK):
         code = cs.split(":", 1)[1] if ":" in cs else ""
         return {"state": "fallback", "code": code,
@@ -470,8 +478,7 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         # ---- 2b. Page bật "đăng qua trình duyệt để có giỏ hàng" ----
         if browser_post.enabled(page):
             _check_stop(job)
-            cap_b = _long_link_caption(job, caption_mod.link_second(job["caption"]))
-            done = _browser_try(job, page, clip_file, cap_b, s, token, version, timeout)
+            done = _browser_try(job, page, clip_file, job["caption"], s, token, version, timeout)
             if done is not None:
                 return done
         # ---- 3. start - upload - finish ----
@@ -485,12 +492,8 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         _check_stop(job)
         # Checkpoint TRƯỚC khi gọi finish: từ đây Reel có thể đã lên Page.
         _set(job, POSTING, step="FINISH_SENT", msg="Gửi finish (đăng Reel)")
-        cap = caption_mod.link_second(job["caption"])   # dòng "Link mua giảm 20%" ngay sau dòng đầu (chốt 11/12/2026)
-        cap = _long_link_caption(job, cap)               # s.shopee.vn -> link dài shopee.vn (Facebook không đọc link rút gọn)
-        log.info("LINK_LABEL job=%s dòng link caption=%r - thẻ link KHÔNG đổi được tên thành 'Link mua giảm 20%%' "
-                 "(Graph API đăng Reel không có trường đặt tên thẻ, nút Tùy chỉnh chỉ có trên giao diện Facebook); "
-                 "chỉ có dòng chữ ngay sau dòng đầu caption", job["id"],
-                 next((ln for ln in cap.split("\n") if ln.startswith(caption_mod.LINK_LABEL)), "")[:120])
+        # 13/12/2026 (chủ shop chốt): caption KHÔNG có link Shopee - link Set nằm ở comment đầu tiên của Page
+        cap = caption_mod.strip_link(job["caption"])
         meta.reels_finish(page_id, st["video_id"], token, version, cap, timeout,
                           ai_label=bool(s.get("ai_label_param", True)))
         _set(job, POSTING, step="FINISHED", msg="finish xong - Meta nhận đăng")
@@ -531,7 +534,14 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
     """None = chưa bấm Đăng trên trình duyệt -> đăng tiếp qua API (Lịch sử ghi rõ không có giỏ + lý do).
     Đã bấm Đăng -> không bao giờ đăng lại qua API."""
     page_id = str(page.get("page_id") or "")
-    _set(job, POSTING, step="BROWSER", msg="Đăng qua trình duyệt để gắn giỏ hàng")
+    # Đăng qua trình duyệt (13/12/2026): caption CÓ link Shopee chính (link dài) ở dòng 2 để Facebook hiện dòng
+    # "liên kết tiếp thị -> Tùy chỉnh"; đăng qua API thì caption không có link.
+    lk = db.get_link(job["page_folder"], job["code"]) or {}
+    main_link = str(lk.get("caption_url") or lk.get("url") or "")
+    base = caption_mod.strip_link(cap).split("\n")
+    cap = "\n".join(base[:1] + ([main_link] if main_link else []) + base[1:])
+    on_fail = "stop" if page.get("browser_banner_fail") == "stop" else "post"
+    _set(job, POSTING, step="BROWSER", msg="Đăng qua trình duyệt (gắn biểu ngữ sản phẩm)")
     try:
         before: set[str] | None = set(meta.page_reel_ids(page_id, token, version, timeout, limit=25))
     except meta.GraphError:
@@ -540,7 +550,16 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
     def submitted() -> None:
         _set(job, POSTING, step="BROWSER_SUBMITTED", msg="Đã bấm Đăng trên Facebook (trình duyệt) - chờ xác nhận")
 
-    r = browser_post.post_reel(job, page, clip_file, cap, s, on_submit=submitted)
+    r = browser_post.post_reel(job, page, clip_file, cap, s, on_submit=submitted, main_link=main_link,
+                               link_name=str(s.get("browser_link_name") or browser_post.LINK_NAME), on_banner_fail=on_fail)
+    if not r["submitted"] and r["code"] == browser_post.BANNER_STOP:   # Page chọn "dừng" khi lỗi gắn link: không đăng
+        cs = f"{CART_FALLBACK}:{r.get('banner_code') or r['code']}"
+        db.update_job(job["id"], cart_status=cs)
+        job["cart_status"] = cs
+        return _set(job, HELD, error_code=browser_post.BANNER_STOP,
+                    error_message=f"Chưa gắn được biểu ngữ sản phẩm: {r.get('banner_message') or r['message']}. Page đặt "
+                                  "\"dừng, không đăng\" khi lỗi gắn link nên tool KHÔNG đăng bài này. Đổi cài đặt Page "
+                                  "hoặc bấm Đăng lại sau khi kiểm tra.")
     if not r["submitted"]:
         cs = f"{CART_FALLBACK}:{r['code']}"
         db.update_job(job["id"], cart_status=cs)
@@ -549,7 +568,7 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
                                                     "đăng qua API thay thế (không có giỏ hàng)")
         log.warning("BROWSER_FALLBACK_API job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
         return None
-    cs = CART_BROWSER if r["cart"] else f"{CART_FALLBACK}:{browser_post.NO_CART}"
+    cs = CART_BROWSER if r["banner"] else f"{BANNER_FAIL}:{r.get('banner_code') or 'UNKNOWN'}"
     vid = _find_new_reel(page_id, token, version, timeout, before, s)
     db.update_job(job["id"], cart_status=cs)
     job["cart_status"] = cs

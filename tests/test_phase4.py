@@ -407,10 +407,9 @@ def test_link_label_last_in_caption_and_no_comment_sent_to_meta():
         applog.removeHandler(h)
     fin = [c for c in CALLS if c[0] == "finish"][0]
     # 11/12/2026: dòng link ngay sau dòng đầu, trước hashtag (không mạng -> giữ link rút gọn, không chặn đăng)
-    assert fin[2] == "Cap 7.12.1\nLink mua giảm 20%: https://s.shopee.vn/AAA111\n👇 Đủ link ở bình luận\n#a #b", fin[2]
-    assert "comment" not in names() and "first" not in names()
-    lab = [m for m in seen if m.startswith("LINK_LABEL")]
-    assert lab and "thẻ link KHÔNG đổi được tên" in lab[0] and "đã đổi tên" not in " ".join(seen).lower()
+    # 13/12/2026: caption đăng lên bỏ hẳn dòng link Shopee của bài lưu trước đó
+    assert fin[2] == "Cap 7.12.1\n👇 Đủ link ở bình luận\n#a #b", fin[2]
+    assert "first" not in names()
 
 
 if __name__ == "__main__":

@@ -90,6 +90,7 @@ def test_1_starts_only_for_real_post_on_enabled_page():
     assert w["until"][:10] == (cr._now() + timedelta(days=7)).strftime("%Y-%m-%d")
     st = cr.status_for_job(job())
     assert st["state"] == "watching" and "Đang theo dõi" in st["text"] and "Đã rep 0 comment, đã nhắn riêng 0 khách" in st["text"]
+    assert "Không gắn thẻ được người comment" in st["text"] and "đã gắn thẻ" not in st["text"].lower()
 
 
 def test_2_new_comment_public_reply_then_private_sets():
@@ -98,7 +99,8 @@ def test_2_new_comment_public_reply_then_private_sets():
     assert scan() == 1
     assert [x[1] for x in posts() if x[0] == "PARAMS"] == ["v27.0/122129_1/comments"]
     params = next(x[2] for x in posts() if x[0] == "PARAMS")
-    assert params["message"] == ("@Lan Anh Mình đã gửi đủ link vào inbox cho bạn rồi nhé ❤️ Chưa thấy tin nhắn thì bạn "
+    assert "@" not in params["message"]                       # không gõ "@tên" giả làm gắn thẻ
+    assert params["message"] == ("Mình đã gửi đủ link vào inbox cho bạn rồi nhé ❤️ Chưa thấy tin nhắn thì bạn "
                                  "kiểm tra mục Tin nhắn chờ nhé.\n❤️ SET 1:\n"
                                  "👉 Áo nâu: https://s.shopee.vn/A1\n👉 Chân váy: https://s.shopee.vn/A2\n"
                                  "❤️ SET 2:\n👉 Mẫu phải: Áo trắng: https://s.shopee.vn/B1")   # rep công khai đủ Set

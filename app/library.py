@@ -274,6 +274,8 @@ def save_page_configs(items: list[dict[str, Any]]) -> int:
             p["comment_reply"] = bool(it["comment_reply"])
         if "browser_cart" in it:
             p["browser_cart"] = bool(it["browser_cart"])
+        if "browser_banner_fail" in it:
+            p["browser_banner_fail"] = "stop" if it["browser_banner_fail"] == "stop" else "post"
         if "slots" in it:
             p["slots"] = sorted({int(x) for x in it["slots"] if int(x) in (1, 2)})
         n += 1

@@ -1,5 +1,9 @@
 """Caption + comment link tự sinh từ link Shopee nhập trong tool (mục 7, FR-11, FR-15).
 
+13/12/2026 (bản 0.9.5, chủ shop chốt): caption KHÔNG còn link Shopee. Caption = câu mở đầu + "💬 Nhắn tin Page để
+nhận đủ link" + hashtag. Link Set nằm ở comment đầu tiên của Page (cart_comment) + Botcake + nhắn riêng khi khách
+comment. Dòng "Link mua giảm 20%: ..." của bài lưu trước đó bị bỏ lúc đăng (strip_link). Mô tả cũ bên dưới để tham khảo.
+
 Caption đăng lên Meta (chủ shop chốt 11/12/2026: dòng link ngay SAU dòng caption chính, TRƯỚC hashtag;
 link là link dài shopee.vn - Facebook không đọc được link rút gọn s.shopee.vn):
     <câu mở đầu>                                        ┐ caption chính
@@ -99,9 +103,13 @@ def _assemble(opening: str, tags: list[str]) -> str:
 
 
 def _with_link(main: str, link: str) -> str:
-    """Dòng link chính ngay SAU dòng caption chính (dòng 2), trước hashtag, tính ngoài 150 ký tự."""
-    first, _, rest = main.partition("\n")
-    return f"{first}\n{link_line(link)}" + (f"\n{rest}" if rest else "")
+    """Từ 13/12/2026 caption không còn dòng link Shopee - giữ tên hàm cho chỗ gọi cũ, trả nguyên caption chính."""
+    return main
+
+
+def strip_link(text: str) -> str:
+    """Bỏ mọi dòng "Link mua giảm 20%: ..." (bài lưu trước 13/12/2026) - caption đăng lên không có link Shopee."""
+    return "\n".join(ln for ln in (text or "").split("\n") if not ln.startswith(LINK_LABEL + ":"))
 
 
 def link_second(text: str) -> str:

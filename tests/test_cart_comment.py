@@ -54,8 +54,9 @@ def test_1_message_is_exact_sets_and_posted_once():
     cc.post_after_reel(job(jid="j2"), "tok", S)               # bài đăng lại nhưng cùng Reel: không trùng
     assert len(SENT) == 1
     t = cc.status_text(job())
-    assert t["state"] == "posted" and t["text"].startswith("Comment kích hoạt giỏ: Đã đăng lúc")
-    assert "tool không đọc được giỏ qua API" in t["text"]
+    assert t["state"] == "posted" and t["text"].startswith("Comment link đầu tiên: Đã đăng lúc")
+    assert "API không ghim được comment" in t["text"] and "ghim tay trên Facebook" in t["text"]
+    assert "đã ghim" not in t["text"].lower() and "tool không đọc được giỏ qua API" in t["text"]
 
 
 def test_2_not_ready_waits_then_posts():
