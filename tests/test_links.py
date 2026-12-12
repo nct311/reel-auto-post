@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from tests.mp4util import fake_mp4
+from tests import seed_clips
 from app import config as cfg
 from app import db, links, match_service, rclone_client, shopee
 from app import publisher as pub
@@ -70,6 +71,7 @@ def test_1_name_from_shopee_link():
 
 
 def test_2_save_validates_and_builds_caption():
+    seed_clips(PAGE["drive_folder"], {"9.12.1": "clip-1", "9.12.2": "clip-2"})   # đã quét thấy 2 clip
     assert not links.save(PAGE["drive_folder"], "9.12.1", "https://lazada.vn/x")["ok"]
     assert not links.save(PAGE["drive_folder"], "9.12", SHORT)["ok"]
     assert not links.save("khong-co", "9.12.1", SHORT)["ok"]
@@ -228,6 +230,7 @@ def test_8_manual_caption_edit_save_and_post_exact():
     from app import meta_client as meta
     folder, code = PAGE["drive_folder"], "10.12.1"
     DRIVE["done"].append({"Name": "10.12.1_hook.mp4", "IsDir": False, "ID": "clip-3", "ModTime": "t", "Size": 4096})
+    seed_clips(folder, {code: "clip-3"})
     d = links.draft(folder, code, SETS_TEXT)
     auto = d["caption_main"]
     assert d["ok"] and auto and "#" in auto and len(auto) < 150

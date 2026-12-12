@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import botcake_push, video_check
+from . import botcake_push, comment_reply, video_check
 from . import config as cfg
 from . import caption as caption_mod
 from . import db
@@ -509,6 +509,7 @@ def _after_finish(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[st
     job = _finalize_posted(job)
     # có post_id -> tự đẩy Botcake NGAY (trước bước kiểm Reel 1-2 phút) để Lịch sử không treo "Chưa đẩy Botcake"
     botcake_push.auto_after_post(job, s)
+    comment_reply.start_watch(job, s)   # tool tự rep + nhắn riêng comment 7 ngày (Page bật công tắc)
     _verify_reel(job, s, token, info if post_id else None)
     return job
 
@@ -828,6 +829,7 @@ def view() -> dict[str, Any]:
         j["events"] = db.job_events(j["id"])
         if j["status"] in POSTED_STATES:
             j["botcake"] = botcake_push.status_for(j["page_folder"], j["code"])
+            j["comment_reply"] = comment_reply.status_for_job(j)
             j["reel_url"] = reel_url(j)
             j["posted_at"] = posted_at(j)
     pages = cfg.load_pages()

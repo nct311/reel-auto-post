@@ -6,6 +6,7 @@ import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from tests import seed_clips
 from app import config as cfg
 from app import db, links, rclone_client, shopee
 from app import publisher as pub
@@ -48,6 +49,11 @@ pub._now = lambda: clock[0]
 LINK = "Set 1:\nÁo: https://s.shopee.vn/AAA111\nSet 2:\nQuần: https://s.shopee.vn/BBB222"
 
 
+def seed():   # lưu link cần clip đúng Page + ngày + buổi (12/12/2026)
+    for f, codes in CLIPS.items():
+        seed_clips(f, {c: f"{f}-{c}" for c in codes})
+
+
 def plan(folder, sess):
     return next(r for r in db.plan_for_day("2026-12-09") if r["page_folder"] == folder and r["session"] == sess)
 
@@ -70,6 +76,7 @@ def test_1_change_one_post_time_others_keep_theirs():
 
 
 def test_2_posts_at_new_time_not_old_time_and_not_missed():
+    seed()
     assert links.save(A["drive_folder"], "9.12.1", LINK)["ok"]
     clock[0] = datetime(2026, 12, 9, 10, 30, tzinfo=db.VN_TZ)        # đã hết khung sáng 07:30-10:00
     sch.tick()
@@ -140,6 +147,7 @@ def test_7_post_now_before_day_plan_exists_shows_job():
     clock[0] = datetime(2026, 12, 11, 7, 0, tzinfo=db.VN_TZ)
     CLIPS[A["drive_folder"]].append("11.12.1")
     assert not db.plan_for_day("2026-12-11")                             # ngày chưa lập lịch
+    seed()
     assert links.save(A["drive_folder"], "11.12.1", LINK)["ok"]
     r = sch.post_now(A["drive_folder"], "11.12.1")
     assert r["ok"], r

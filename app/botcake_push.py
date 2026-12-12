@@ -6,9 +6,8 @@ Sau khi Reel có post_id, 3 bước theo tài liệu OpenAPI (xem botcake_api.py
   3. set_keyword_status -> bật keyword
 Tin nhắn (11/12/2026): mỗi Set 1 thẻ text "❤️ SET n:" + mỗi sản phẩm 1 dòng "👉 tên: link" đúng như đã nhập,
 không nút, không giá, không chữ thừa. Lấy từ link Set đã nhập trong tool (post_links), không lấy từ caption / comment.
-Trả lời bình luận theo bài (Bình luận › Bài viết cụ thể): tài liệu OpenAPI Botcake KHÔNG có lệnh cấu hình
-(keyword audience=comment chỉ đọc - keyword_read_only; rule không có sự kiện bình luận) -> không gọi API nào,
-Lịch sử báo "chưa làm được qua API" + hướng dẫn cấu hình tay; chủ shop bấm "Đã cấu hình tay" khi làm xong.
+Trả lời bình luận: Botcake OpenAPI không có lệnh cấu hình Bình luận › Bài viết cụ thể, nên từ 12/12/2026 tool tự
+rep + nhắn riêng bằng Graph API (comment_reply.py). Module này chỉ lo phần khách nhắn từ khóa vào inbox.
 Tiến độ lưu từng bước vào botcake_packs (flow_id, keyword_id) để chạy lại không tạo trùng flow/keyword.
 Lỗi bước nào: log BOTCAKE_PUSH_FAIL rõ Page + bước + mã lỗi, bài giữ "Chờ điền Botcake", không đánh dấu Đã điền.
 """
@@ -33,8 +32,6 @@ PHRASE_MAX = 100        # mỗi cụm từ khóa
 BUTTON_TITLE = "Mua ngay"
 MORE_NOTE = "Chị nhắn thêm để em gửi nốt link còn lại nha."   # (cũ, trước 11/12) không còn dùng
 COMMENT_REPLY = "Mình đã gửi đủ link vào inbox cho bạn rồi nhé ❤️"
-COMMENT_API_NOT_SUPPORTED = "API_NOT_SUPPORTED"
-COMMENT_MANUAL_DONE = "MANUAL_DONE"
 
 
 # Mỗi bài chỉ 1 lượt đẩy tại 1 thời điểm (tự đẩy sau khi đăng + bấm tay cùng lúc từng tạo 2 flow / 2 keyword - 11/12/2026)
@@ -224,11 +221,7 @@ def auto_after_post(job: dict[str, Any], s: dict[str, Any]) -> None:
         log.info("BOTCAKE_AUTO job=%s page=%s code=%s ok=%s %s", job.get("id"), page.get("page_name"),
                  job["code"], r["ok"], r.get("error_code") or "")
         _ensure_row(job["page_folder"], job["code"])
-        if (db.get_pack(job["page_folder"], job["code"]) or {}).get("comment_cfg") != COMMENT_MANUAL_DONE:
-            db.set_pack_status(job["page_folder"], job["code"], db.get_pack(job["page_folder"], job["code"])["status"],
-                               comment_cfg=COMMENT_API_NOT_SUPPORTED)
-            log.warning("BOTCAKE_COMMENT_REPLY_NOT_IN_API page=%s code=%s post=%s - Botcake OpenAPI không có lệnh cấu hình "
-                        "Bình luận › Bài viết cụ thể; cần cấu hình tay", page.get("page_name"), job["code"], post_id)
+        # trả lời bình luận: không còn qua Botcake - tool tự làm bằng Graph API (comment_reply.py, 12/12/2026)
     except Exception as e:  # Botcake lỗi không được làm hỏng bài đã đăng
         log.warning("BOTCAKE_AUTO_ERROR job=%s %s", job.get("id"), type(e).__name__)
 
@@ -241,11 +234,6 @@ def status_for(folder: str, code: str) -> dict[str, Any]:
            "flow_id": row.get("flow_id") or "", "keyword_id": row.get("keyword_id") or "",
            "flow_name": row.get("flow_name") or "", "phrases": row.get("keyword_phrases") or "",
            "push_at": row.get("push_at") or ""}
-    cfgd = row.get("comment_cfg") == COMMENT_MANUAL_DONE
-    out["comment"] = {"done": cfgd, "at": row.get("comment_cfg_at") or "", "reply": COMMENT_REPLY,
-                      "text": (f"Trả lời bình luận: đã cấu hình tay trong Botcake{' lúc ' + row['comment_cfg_at'][11:16] if row.get('comment_cfg_at') else ''}"
-                               if cfgd else "Trả lời bình luận: CHƯA làm được qua API (Botcake API không có lệnh cấu hình "
-                                            "Bình luận › Bài viết cụ thể) - cần cấu hình tay trong Botcake")}
     # dòng thông báo cho Lịch sử: không bao giờ im lặng
     if is_running(folder, code) and st != bc.FILLED:
         out["result"], out["text"] = "running", "Đang tự đẩy Botcake (tạo flow, keyword, bật keyword)…"
@@ -258,13 +246,3 @@ def status_for(folder: str, code: str) -> dict[str, Any]:
     else:
         out["result"], out["text"] = "none", "Chưa đẩy Botcake"
     return out
-
-
-def mark_comment_done(folder: str, code: str, done: bool = True) -> dict[str, Any]:
-    """Chủ shop đã tự cấu hình Bình luận › Bài viết cụ thể trong Botcake (API không làm được)."""
-    row = _ensure_row(folder, code)
-    db.set_pack_status(folder, code, row.get("status") or bc.PENDING,
-                       comment_cfg=COMMENT_MANUAL_DONE if done else COMMENT_API_NOT_SUPPORTED,
-                       comment_cfg_at=db.now_iso() if done else None)
-    log.info("BOTCAKE_COMMENT_MANUAL page=%s code=%s done=%s", folder, code, done)
-    return {"ok": True, "message": "Đã ghi: trả lời bình luận đã cấu hình tay." if done else "Đã bỏ đánh dấu."}

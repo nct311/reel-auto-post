@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import botcake_push
+from . import botcake_push, comment_reply
 from . import config as cfg
 from . import db
 from . import meta_client as meta
@@ -105,6 +105,7 @@ def history(*, day_from: str = "", day_to: str = "", page: str = "", status: str
         j["guide"] = GUIDE.get(j["error_code"] or "", "")
         if j["status"] in POSTED_SET and j.get("post_id") and not str(j["post_id"]).startswith("video:"):
             j["botcake"] = botcake_push.status_for(j["page_folder"], j["code"])
+            j["comment_reply"] = comment_reply.status_for_job(j)
         out.append(j)
     total = len(out)
     pages = max(1, -(-total // per_page))

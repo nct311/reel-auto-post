@@ -319,6 +319,8 @@
       </div>
       <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBuCheck">Kiểm tra lại token</button><button class="btn-secondary" id="pmBuDel">Xóa token</button></div>
       <label style="display:block;margin-top:8px"><input type="checkbox" id="pmBcAuto"> Tự đẩy lên Botcake sau khi đăng (tạo flow + keyword và bật)</label>
+      <label style="display:block;margin-top:8px"><input type="checkbox" id="pmCr"> Tool tự trả lời bình luận Reel (7 ngày sau khi đăng): rep công khai + nhắn riêng đủ Set link cho người comment</label>
+      <div id="pmCrInfo" class="small muted" style="margin:2px 0 0 22px">Cần token Page có quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement, pages_messaging. Khi bật, tắt mục Bình luận của Page này trong Botcake để không trả lời 2 lần.</div>
       <div class="row" style="margin-top:14px;justify-content:flex-end">
         <button class="btn-danger" id="pmDel" style="margin-right:auto">Xóa Page khỏi app</button>
         <button class="btn-secondary" id="pmCancel">Hủy</button>
@@ -361,6 +363,7 @@ Set 2:
         </div>
         <div class="row" style="margin-top:6px">
           <button class="btn-primary" id="lkSave">Lưu link</button>
+          <span id="lkNoClip" class="small hidden" style="color:var(--red);font-weight:600"></span>
           <span class="small muted">Tool tự tách theo dòng Set 1/2/3 (tên trước dấu ":", link Shopee sau dấu ":"). Link đầu tiên của Set 1 là link chính: dòng 2 caption (ngay sau dòng đầu, trước hashtag) là "Link mua giảm 20%: link chính" - tool tự đổi link rút gọn s.shopee.vn sang link dài shopee.vn. Không đăng comment ghim - đủ các Set được đẩy vào Botcake, khách nhắn inbox Page thì Botcake trả link.</span>
         </div>
         <div id="lkResult" style="margin-top:8px"></div>
@@ -430,7 +433,7 @@ Set 2:
         <div id="authReq" class="small" style="margin:6px 0"></div>
         <div id="viaTokBox" class="hidden" style="background:var(--blue-soft);border-radius:8px;padding:10px 12px;margin:8px 0">
           <div class="small" style="margin-bottom:6px">Thêm token cho via <b id="viaTokName"></b>: đăng nhập Graph API Explorer <b>bằng via này</b>, chọn đúng App, tick đủ 4 quyền
-            <code>pages_show_list, pages_manage_posts, pages_read_engagement, pages_manage_engagement</code>, chọn các Page, bấm Generate Access Token rồi dán vào đây và bấm <b>Đổi token</b> ngay.</div>
+            <code>pages_show_list, pages_manage_posts, pages_read_engagement, pages_manage_engagement</code> (Page bật "Tool tự trả lời bình luận" cần tick thêm <code>pages_read_user_content, pages_messaging</code>), chọn các Page, bấm Generate Access Token rồi dán vào đây và bấm <b>Đổi token</b> ngay.</div>
           <div class="row"><input type="password" id="authUserTok" autocomplete="off" placeholder="Dán User token của via này" style="flex:1;min-width:260px">
             <button class="btn-primary" id="btnAuthExchange">Đổi token</button><button class="btn-secondary" id="btnViaTokCancel">Hủy</button></div>
         </div>
@@ -689,7 +692,7 @@ function openPageModal(f){
   $('#pmTitle').textContent = 'Cài đặt: ' + p.page_name;
   $('#pmId').value = p.page_id || '';
   const sl = p.slots || [1,2];
-  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false;
+  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true;
   const ti = p.token_info || {};
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
@@ -744,7 +747,11 @@ $('#pmSave').onclick = e => busy(e.target, async () => {
   const slots = [$('#pmS1').checked && 1, $('#pmS2').checked && 2].filter(Boolean);
   const p = pagesData.find(x => x.drive_folder === pmFolder);
   if(p.enabled !== false && !slots.length){ toast('Page đang bật phải có ít nhất 1 buổi.'); return; }
-  await api('/api/pages/update', {method:'POST', body: JSON.stringify({drive_folder: pmFolder, page_id: $('#pmId').value, slots, botcake_enabled: $('#pmBc').checked, botcake_auto: $('#pmBcAuto').checked})});
+  await api('/api/pages/update', {method:'POST', body: JSON.stringify({drive_folder: pmFolder, page_id: $('#pmId').value, slots, botcake_enabled: $('#pmBc').checked, botcake_auto: $('#pmBcAuto').checked, comment_reply: $('#pmCr').checked})});
+  if($('#pmCr').checked && p.comment_reply !== true){   // vừa bật: báo ngay nếu token thiếu quyền
+    const ck = await api('/api/comment-reply/check', {method:'POST', body: JSON.stringify({page: pmFolder})}).catch(e => ({ok:false, message:e.message}));
+    if(!ck.ok || !ck.checked) dlg(`<h2>Trả lời bình luận - ${esc(p.page_name)}</h2><p class="small" style="color:var(${ck.ok?'--sub':'--red'})">${esc(ck.message)}</p>`, [{label:'Đóng'}]);
+  }
   $('#pageModal').style.display = 'none'; toast('Đã lưu ' + pmFolder); loadPages();
 });
 
@@ -989,31 +996,10 @@ function bcText(b){ return b ? b.text : 'Chưa đẩy Botcake'; }
 function bcLine(j){
   if(!POSTED_ST.includes(j.status)) return '';
   const b = j.botcake || {result:'none', text:'Chưa đẩy Botcake'};
-  const c = b.comment;
+  const c = j.comment_reply;   // tool tự rep + nhắn riêng comment (Graph API) - không còn cấu hình tay Botcake
+  const CC = {watching:'--blue', ended:'--green', error:'--red', paused:'--sub', off:'--sub'};
   return `<div class="small" style="color:var(${b.result==='ok'?'--green':b.result==='fail'?'--red':b.result==='running'?'--blue':'--sub'})">${esc(b.text)}</div>`
-    + (c ? `<div class="small" style="color:var(${c.done?'--green':'--red'})">${c.done?'✓':'⚠'} ${esc(c.text)}</div>` : '');
-}
-// Botcake API không có lệnh cấu hình Bình luận › Bài viết cụ thể -> hướng dẫn cấu hình tay (không giả vờ đã làm)
-function cmGuide(j){
-  const b = j.botcake || {}, c = b.comment || {};
-  const link = (j.reel_check||'').match(/https?:\/\/\S+/);
-  const post = link ? link[0] : (j.post_id ? 'https://www.facebook.com/' + j.post_id : '');
-  dlg(`<h2>Cấu hình tay: trả lời bình luận ${esc(j.code)} - ${esc(j.page_name)}</h2>
-    <p class="small" style="color:var(--red)">Botcake API (tài liệu developers.botcake.io) không có lệnh cấu hình Bình luận › Bài viết cụ thể, nên tool chưa làm được bước này - cần làm tay 1 lần cho bài này.</p>
-    <ol class="small" style="line-height:1.7;padding-left:18px">
-      <li>Vào Botcake, chọn Page <b>${esc(j.page_name)}</b> › <b>Bình luận</b> › <b>Bài viết cụ thể</b> › thêm bài viết.</li>
-      <li>Chọn bài: ${post ? `<a href="${esc(post)}" target="_blank" rel="noopener">${esc(post)}</a>` : esc(j.post_id||'')} (post_id <code>${esc(j.post_id||'')}</code>).</li>
-      <li>Trả lời <b>tất cả bình luận</b> (không lọc theo từ khóa).</li>
-      <li>Trả lời công khai dưới bình luận: <code id="cmReply">${esc(c.reply||'')}</code> <button class="btn-secondary" id="cmCopy">Chép</button></li>
-      <li>Nhắn tin riêng cho người bình luận: chọn flow <b>${esc(b.flow_name || '(chưa có - bấm Đẩy Botcake trước)')}</b>${b.flow_id?` (flow_id ${esc(b.flow_id)})`:''} - flow này tool đã tạo, chứa đủ ❤️ SET + 👉 link đã nhập cho bài.</li>
-      <li>Lưu và bật. Xong bấm <b>Đã cấu hình tay</b> bên dưới để Lịch sử ghi lại.</li>
-    </ol>
-    <p class="small muted">Tên mục trong Botcake có thể khác đôi chút theo phiên bản giao diện. Muốn tin nhắn mở đầu bằng tên khách: trong Botcake mở flow trên và chèn biến tên khách ở đầu (API không có cách chèn biến này).</p>`,
-    [{label:'Đóng'}, {label: c.done ? 'Bỏ đánh dấu' : 'Đã cấu hình tay', cls:'btn-primary', fn: btn => busy(btn, async () => {
-      const r = await api('/api/botcake/comment-done', {method:'POST', body: JSON.stringify({page: j.page_folder, code: j.code, done: !c.done})});
-      toast(r.message); closeDlg(); histReload(); loadJobs();
-    })}]);
-  const cp = $('#cmCopy'); if(cp) cp.onclick = () => { navigator.clipboard.writeText(c.reply||''); toast('Đã chép câu trả lời'); };
+    + (c ? `<div class="small" style="color:var(${CC[c.state]||'--sub'})">${c.state==='error'?'⚠ ':''}${esc(c.text)}</div>` : '');
 }
 // Khối "Đã lưu link": theo đúng trạng thái bài (Đăng ngay chỉ khi chưa có bài đang đăng / đã đăng)
 let lastJobs = [];
@@ -1214,7 +1200,7 @@ async function loadHistory(){
     <td><span class="badge ${JB[j.status]||'b-grey'}">${esc(j.label)}</span>${j.error_message&&!POSTED_ST.includes(j.status)?`<div class="err1">${esc(j.error_message)}</div>`:''}${reelLine(j)}${bcLine(j)}
       <div class="det">${j.error_message?`<div style="color:var(--red)">${esc(j.error_message)}</div>`:''}${j.guide?`<div style="color:var(--green)">→ ${esc(j.guide)}</div>`:''}${j.error_code?`<div class="muted">Mã: ${esc(j.error_code)}</div>`:''}${POSTED_ST.includes(j.status)?`<div>${j.ai_label_status==='CONFIRMED'?'Nhãn AI ✓':'Nhãn AI: chưa xác nhận'}</div>`:''}${j.botcake?`<div>Botcake: ${esc(j.botcake.text)}${j.botcake.flow_id?` · flow_id ${esc(j.botcake.flow_id)}`:''}${j.botcake.keyword_id?` · keyword_id ${esc(j.botcake.keyword_id)}`:''}${j.botcake.push_at?` · lúc ${esc(j.botcake.push_at)}`:''}</div>`:''}<div class="muted">Clip: ${esc(j.clip_name||'')} · giờ ${esc(j.run_at)}</div></div></td>
     <td class="small" style="word-break:break-all">${esc(j.post_id||'-')}</td>
-    <td class="nw">${j.botcake&&j.botcake.comment?`<button class="${j.botcake.comment.done?'btn-secondary':'btn-primary'}" data-hcm="${esc(j.id)}">${j.botcake.comment.done?'Bình luận ✓':'Cấu hình bình luận'}</button> `:''}${j.botcake&&['fail','none'].includes(j.botcake.result)?`<button class="btn-secondary" data-hbc="${esc(j.id)}" data-f="${esc(j.page_folder)}" data-c="${esc(j.code)}" title="Tool tự đẩy ngay sau khi đăng - nút này chỉ để đẩy lại khi lỗi">${j.botcake.result==='fail'?'Đẩy lại Botcake':'Đẩy Botcake'}</button> `:''}${REPOST_ST.includes(j.status)?`<button class="btn-secondary" data-hre="${esc(j.id)}">Đăng lại</button> `:''}${DEL_BLOCK.includes(j.status)?'':`<button class="btn-secondary" data-hdel="${esc(j.id)}">Xóa</button>`}</td>`,
+    <td class="nw">${j.botcake&&['fail','none'].includes(j.botcake.result)?`<button class="btn-secondary" data-hbc="${esc(j.id)}" data-f="${esc(j.page_folder)}" data-c="${esc(j.code)}" title="Tool tự đẩy ngay sau khi đăng - nút này chỉ để đẩy lại khi lỗi">${j.botcake.result==='fail'?'Đẩy lại Botcake':'Đẩy Botcake'}</button> `:''}${REPOST_ST.includes(j.status)?`<button class="btn-secondary" data-hre="${esc(j.id)}">Đăng lại</button> `:''}${DEL_BLOCK.includes(j.status)?'':`<button class="btn-secondary" data-hdel="${esc(j.id)}">Xóa</button>`}</td>`,
     '<tr><td colspan="6" class="muted">Không có bài nào khớp bộ lọc.</td></tr>');
 }
 const REPOST_ST = ['CANCELLED','FAILED'], DEL_BLOCK = ['QUEUED','POSTING','RETRY_WAIT'];
@@ -1222,8 +1208,6 @@ const histReload = () => { histStamp = null; return refreshHistory(true); };
 // 1 bộ lắng nghe cho cả bảng (dòng được vá lại không làm mất nút)
 $('#histRows').addEventListener('click', e => {
   const del = e.target.closest('[data-hdel]'), re = e.target.closest('[data-hre]'), hbc = e.target.closest('[data-hbc]');
-  const hcm = e.target.closest('[data-hcm]');
-  if(hcm){ const j = (histRowsData||[]).find(x => x.id === hcm.dataset.hcm); if(j) cmGuide(j); return; }
   if(hbc){
     busy(hbc, async () => {
       try { const r = await api('/api/botcake/push', {method:'POST', body: JSON.stringify({page: hbc.dataset.f, code: hbc.dataset.c})}); toast(r.message); }
@@ -1371,7 +1355,7 @@ function renderLinks(){
   const rows = lkData.rows;
   $('#lkCount').textContent = `(${lkData.waiting} chờ link · ${lkData.ready} sẵn sàng)`;
   $('#lkRows').innerHTML = rows.length ? rows.map(r => {
-    const k = r.page_folder + '|' + r.code, wait = r.status === 'Chờ link', badge = r.done ? (/Đã đăng|Đã mô phỏng/.test(r.status) ? 'b-green' : 'b-grey') : (wait ? 'b-grey' : 'b-green');
+    const k = r.page_folder + '|' + r.code, wait = r.status === 'Chờ link', noVid = wait && !r.url && r.has_clip === false, badge = r.done ? (/Đã đăng|Đã mô phỏng/.test(r.status) ? 'b-green' : 'b-grey') : (wait ? 'b-grey' : 'b-green');
     const atCell = r.can_reschedule && r.planned_full
       ? `<div class="atw"><button type="button" class="atBtn${lkAtEdit[k]?' edited':''}" data-lkat="${esc(k)}" data-v="${esc(lkAtEdit[k] || r.planned_full.slice(0,16).replace(' ','T'))}" title="Bấm để chọn ngày giờ">${esc(atShow(lkAtEdit[k] || r.planned_full.slice(0,16).replace(' ','T')))}</button>`
         + ` <button class="btn-secondary" data-lkattime="${esc(k)}" title="Lưu giờ đăng riêng cho bài này">Lưu giờ</button></div>`
@@ -1379,9 +1363,9 @@ function renderLinks(){
       : esc(r.planned_at||'');
     return `<tr data-lk="${esc(k)}" style="cursor:pointer"><td class="cAt">${atCell}</td><td>${esc(r.page_name)}</td>
       <td class="nw">${esc(r.code)} <span class="small muted">${r.session===1?'Sáng':'Tối'}</span></td>
-      <td><span class="badge ${badge}">${esc(r.status)}</span></td>
+      <td>${noVid ? '<span class="badge b-grey" title="Page này chưa có video cho ngày/buổi này trên Drive - chưa lưu được link">Chưa có video</span>' : `<span class="badge ${badge}">${esc(r.status)}</span>`}</td>
       <td class="small cSet" title="${esc(r.text||r.url)}">${!r.url?'<span class="muted">—</span>':`${r.set_count} Set · ${r.link_count} link · ${esc(r.product_name||r.url)}`}</td>
-      <td class="cAct"><div class="actw">${r.url ? `<button class="btn-secondary" data-lkdetail="${esc(k)}">${lkOpen.has(k) ? 'Thu gọn' : 'Xem chi tiết'}</button> ` : ''}${r.can_post_now ? `<button class="btn-primary" data-lknow="${esc(k)}">Đăng ngay</button> ` : ''}${r.done ? '' : `<button class="btn-secondary" data-lkfill="${esc(k)}">${wait?'Dán link':'Đổi link'}</button>${wait?'':` <button class="btn-danger" data-lkdel="${esc(k)}">Xóa</button>`}`}</div></td></tr>`
+      <td class="cAct"><div class="actw">${r.url ? `<button class="btn-secondary" data-lkdetail="${esc(k)}">${lkOpen.has(k) ? 'Thu gọn' : 'Xem chi tiết'}</button> ` : ''}${r.can_post_now ? `<button class="btn-primary" data-lknow="${esc(k)}">Đăng ngay</button> ` : ''}${r.done || noVid ? '' : `<button class="btn-secondary" data-lkfill="${esc(k)}">${wait?'Dán link':'Đổi link'}</button>${wait?'':` <button class="btn-danger" data-lkdel="${esc(k)}">Xóa</button>`}`}</div></td></tr>`
       + (r.url ? `<tr class="${lkOpen.has(k)?'':'hidden'}"><td colspan="6" style="background:#F7F8FA">${lkPreview(r)}</td></tr>` : '');
   }).join('') : '<tr><td colspan="6" class="muted">Chưa có Page đang bật.</td></tr>';
   document.querySelectorAll('[data-lkdetail]').forEach(b => b.onclick = () => { const k = b.dataset.lkdetail; lkOpen.has(k) ? lkOpen.delete(k) : lkOpen.add(k); renderLinks(); });
@@ -1412,7 +1396,7 @@ async function lkFill(k){
   const y = ($('#lkDate').value || TODAY || '').slice(0,4) || new Date().getFullYear();
   const dt = `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
   if($('#lkDate').value !== dt || !$('#lkPage').options.length){ $('#lkDate').value = dt; await loadLinks(); }
-  $('#lkPage').value = page_folder; $('#lkSess').value = s;
+  $('#lkPage').value = page_folder; $('#lkSess').value = s; lkClipCheck();
   const row = (lkData && lkData.rows || []).find(r => r.page_folder === page_folder && r.code === code);
   $('#lkText').value = row && row.text ? row.text : '';
   lkCapAuto = row ? (row.caption_auto_main || '') : '';
@@ -1431,6 +1415,17 @@ function lkCapCount(){
   $('#lkCapReset').style.display = lkCapEdited && lkCapAuto ? '' : 'none';
 }
 function lkCapSet(v, edited){ $('#lkCap').value = v; lkCapEdited = edited; lkCapCount(); }
+// Page chưa có video đúng ngày/buổi -> không cho lưu link (12/12/2026)
+const NO_CLIP = 'Page này chưa có video cho ngày/buổi đã chọn, không lưu được link';
+function lkClipRow(){ const code = lkCode(); return (lkData && lkData.day === $('#lkDate').value && lkData.rows || []).find(r => r.page_folder === $('#lkPage').value && r.code === code); }
+function lkClipCheck(){
+  const r = lkClipRow(), none = !!r && r.has_clip === false;
+  $('#lkNoClip').textContent = none ? `✗ ${NO_CLIP} (${r.page_name} · ${r.code} ${r.session===1?'Sáng':'Tối'}).` : '';
+  $('#lkNoClip').classList.toggle('hidden', !none);
+  if($('#lkSave').textContent === 'Lưu link') $('#lkSave').disabled = none;
+  $('#lkSave').title = none ? NO_CLIP : '';
+  return !none;
+}
 function lkCode(){ const dt = $('#lkDate').value; if(!dt) return ''; const [, m, d] = dt.split('-').map(Number); return `${d}.${m}.${$('#lkSess').value}`; }
 async function lkDraft(){
   const text = $('#lkText').value.trim(), code = lkCode(), seq = ++lkDraftSeq;
@@ -1444,7 +1439,7 @@ async function lkDraft(){
 }
 function lkDraftSoon(){ clearTimeout(lkDraftTimer); lkDraftTimer = setTimeout(lkDraft, 700); }
 $('#lkText').addEventListener('input', lkDraftSoon);
-['#lkPage','#lkSess'].forEach(s => $(s).addEventListener('change', lkDraftSoon));
+['#lkPage','#lkSess'].forEach(s => $(s).addEventListener('change', () => { lkClipCheck(); lkDraftSoon(); }));
 $('#lkCap').oninput = () => { lkCapEdited = $('#lkCap').value.trim() !== lkCapAuto.trim(); lkCapCount(); };
 $('#lkCapReset').onclick = () => lkCapSet(lkCapAuto, false);
 async function loadLinks(){
@@ -1454,9 +1449,9 @@ async function loadLinks(){
     $('#lkPage').innerHTML = c.pages.filter(p => p.enabled).map(p => `<option value="${esc(p.drive_folder)}">${esc(p.page_name)}</option>`).join('');
   }
   lkData = await api('/api/links?day=' + $('#lkDate').value);
-  renderLinks();
+  renderLinks(); lkClipCheck();
 }
-$('#lkDate').onchange = () => { loadLinks(); lkDraftSoon(); };
+$('#lkDate').onchange = () => { lkClipCheck(); loadLinks(); lkDraftSoon(); };
 $('#atCancel').onclick = atClose;
 $('#atOk').onclick = () => {
   const d = $('#atDate').value;
@@ -1488,6 +1483,7 @@ function lkPostNow(btn, page_folder, code){
 $('#lkSave').onclick = e => busy(e.target, async () => {
   const dt = $('#lkDate').value, text = $('#lkText').value.trim();
   if(!dt || !text){ toast('Chọn ngày và dán đoạn Set 1 / Set 2 có link Shopee.'); return; }
+  if(!lkClipCheck()){ $('#lkResult').innerHTML = `<div class="small" style="color:var(--red)">✗ ${esc(NO_CLIP)}</div>`; return; }
   const [, m, d] = dt.split('-').map(Number);
   const code = `${d}.${m}.${$('#lkSess').value}`;
   if(lkCapEdited && capLen($('#lkCap').value) > 150){ toast('Caption vượt quá 150 ký tự - rút gọn trước khi lưu.'); $('#lkCap').focus(); return; }
@@ -1511,7 +1507,7 @@ $('#lkSave').onclick = e => busy(e.target, async () => {
     toast('Đã lưu link'); loadLinks(); histStamp = null; refreshHistory(true);
     loadPages().catch(()=>{});   // Clip trên Drive: clip vừa có link chuyển ngay sang Chờ đăng
   } catch(err){ $('#lkResult').innerHTML = `<div class="small" style="color:var(--red)">✗ ${esc(err.message)}</div>`; throw err; }
-});
+}).then(() => lkClipCheck());   // busy() bật lại nút -> khóa lại nếu Page chưa có video
 
 
 // ---- Phase 6: Gửi Log + Cập nhật (mục 13)

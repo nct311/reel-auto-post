@@ -26,6 +26,11 @@ from .logs import log
 
 CODE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.([12])$")
 WAIT, READY_LABEL = "Chờ link", "Sẵn sàng đăng"
+NO_CLIP = "Page này chưa có video cho ngày/buổi đã chọn, không lưu được link"
+
+
+def no_clip_message(page_folder: str, code: str) -> str:
+    return (f"{NO_CLIP} (mã {code}). Nếu vừa thêm clip lên Drive, bấm Quét Drive ở Quản lý Page rồi lưu lại.")
 
 
 def _page(folder: str) -> dict[str, Any] | None:
@@ -62,6 +67,9 @@ def _parse(page_folder: str, code: str, text: str) -> dict[str, Any]:
         return {"ok": False, "message": "Không có Page này trong bảng Page."}
     if not CODE_RE.match(code or ""):
         return {"ok": False, "message": "Mã phải dạng ngày.tháng.buổi, vd 9.12.1 (sáng) hoặc 9.12.2 (tối)."}
+    if not db.has_clip(page_folder, code):   # không lưu link không gắn với video nào (12/12/2026)
+        log.info("LINK_NO_CLIP page=%s code=%s", page_folder, code)
+        return {"ok": False, "no_clip": True, "message": no_clip_message(page_folder, code)}
     sets, errors, warnings = linkdoc.parse_block(text, is_shopee=shopee.is_shopee)
     if errors:
         return {"ok": False, "message": "Chưa lưu: " + " ".join(errors), "errors": errors, "warnings": warnings}
@@ -108,6 +116,9 @@ def _save(page_folder: str, code: str, text: str, caption: str | None) -> dict[s
         return {"ok": False, "message": "Không có Page này trong bảng Page."}
     if not CODE_RE.match(code or ""):
         return {"ok": False, "message": "Mã phải dạng ngày.tháng.buổi, vd 9.12.1 (sáng) hoặc 9.12.2 (tối)."}
+    if not db.has_clip(page_folder, code):   # không lưu link không gắn với video nào (12/12/2026)
+        log.info("LINK_NO_CLIP page=%s code=%s", page_folder, code)
+        return {"ok": False, "no_clip": True, "message": no_clip_message(page_folder, code)}
     sets, errors, warnings = linkdoc.parse_block(text, is_shopee=shopee.is_shopee)
     if errors:
         return {"ok": False, "message": "Chưa lưu: " + " ".join(errors), "errors": errors, "warnings": warnings}
@@ -198,7 +209,7 @@ def list_for_day(day: str) -> dict[str, Any]:
                    "plan_status": pr.get("status") or "", "url": lk["url"] if lk else "",
                    "caption_url": (lk.get("caption_url") or "") if lk else "",
                    "product_name": lk["product_name"] if lk else "", "name_note": lk["name_note"] if lk else "",
-                   "status": status, "done": done}
+                   "status": status, "done": done, "has_clip": db.has_clip(p["drive_folder"], code)}
             if lk:
                 row.update(preview(p, code, lk))
             js = row["job_status"]

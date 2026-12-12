@@ -123,7 +123,7 @@ def update_page(body: dict[str, Any] = Body(...)):
         if pid and not pid.isdigit():
             raise HTTPException(400, "page_id chỉ gồm chữ số.")
         page["page_id"] = pid
-    for key in ("enabled", "botcake_enabled", "botcake_auto"):
+    for key in ("enabled", "botcake_enabled", "botcake_auto", "comment_reply"):
         if key in body:
             page[key] = bool(body[key])
     if "slots" in body:
@@ -396,13 +396,11 @@ def botcake_push_one(body: dict[str, Any] = Body(...)):
     return r
 
 
-@app.post("/api/botcake/comment-done")
-def botcake_comment_done(body: dict[str, Any] = Body(...)):
-    """Chủ shop bấm "Đã cấu hình tay" sau khi tự cài Bình luận › Bài viết cụ thể trong Botcake."""
-    folder, code = _pc(body)
-    if not db.posted_job_for(folder, code):
-        raise HTTPException(400, "Chỉ đánh dấu cho bài đã đăng thật.")
-    return botcake_push.mark_comment_done(folder, code, bool(body.get("done", True)))
+@app.post("/api/comment-reply/check")
+def comment_reply_check(body: dict[str, Any] = Body(...)):
+    """Kiểm tra token Page có đủ quyền đọc / rep / nhắn riêng bình luận (không trả token)."""
+    from . import comment_reply
+    return comment_reply.check_page(str(body.get("page", "")))
 
 
 @app.get("/api/botcake/file")
@@ -740,6 +738,8 @@ def run() -> None:
     scanner.start_background()  # quét khi mở app + mỗi scan_interval_min phút
     publisher.publisher.start_background()  # 1 luồng đăng duy nhất
     scheduler.scheduler.start_background()  # lịch ngày: lập kế hoạch, ghép, tạo bài đúng giờ
+    from . import comment_reply
+    comment_reply.watcher.start_background()  # tự rep + nhắn riêng comment Reel 7 ngày (Page bật công tắc)
     updater.confirm_started()  # bản mới vừa cài đã chạy được -> báo "Đã cập nhật lên vX"
     updater.check_on_start()  # chỉ hỏi server có bản mới không, không tự cài
     if not os.environ.get("RAP_NO_BROWSER"):

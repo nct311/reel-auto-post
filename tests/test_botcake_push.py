@@ -167,29 +167,21 @@ def test_4_auto_only_after_real_post_and_page_switch():
     assert db.get_pack(FOLDER, "9.12.8")["status"] == bcm.PENDING
 
 
-def test_4b_comment_reply_not_faked():
-    """Botcake API không có lệnh cấu hình Bình luận › Bài viết cụ thể: không gọi endpoint tự chế,
-    Lịch sử báo rõ chưa làm được qua API; chủ shop bấm Đã cấu hình tay thì mới ghi đã cấu hình."""
+def test_4b_botcake_only_keyword_comment_reply_moved_to_tool():
+    """Botcake chỉ lo từ khóa inbox (flow + keyword + bật). Trả lời bình luận không gọi endpoint tự chế nào của Botcake
+    - tool tự làm bằng Graph API (comment_reply.py, 12/12/2026); bỏ hẳn hướng dẫn / nút Cấu hình bình luận tay."""
     spec_ops = ["/flows", "/keywords", "/keywords/9001/status"]
     set_link("9.12.21", SETS); ok_replies(); CALLS.clear()
     bp.auto_after_post({"id": "j9", "page_folder": FOLDER, "code": "9.12.21", "post_id": f"{PID}_21", "dry_run": 0},
                        {"dry_run": False})
     assert [c[1][len(BASE):] for c in CALLS] == spec_ops                     # không gọi thêm lệnh nào
-    cm = bp.status_for(FOLDER, "9.12.21")["comment"]
-    assert not cm["done"] and "CHƯA làm được qua API" in cm["text"] and cm["reply"] == bp.COMMENT_REPLY
-    assert db.get_pack(FOLDER, "9.12.21")["comment_cfg"] == bp.COMMENT_API_NOT_SUPPORTED
-    bp.mark_comment_done(FOLDER, "9.12.21")
-    cm = bp.status_for(FOLDER, "9.12.21")["comment"]
-    assert cm["done"] and "đã cấu hình tay" in cm["text"]
-    CALLS.clear()
-    bp.auto_after_post({"id": "j9", "page_folder": FOLDER, "code": "9.12.21", "post_id": f"{PID}_21", "dry_run": 0},
-                       {"dry_run": False})
-    assert bp.status_for(FOLDER, "9.12.21")["comment"]["done"]              # chạy lại không xóa đánh dấu tay
+    assert "comment" not in bp.status_for(FOLDER, "9.12.21")
     src = Path("app/botcake_api.py").read_text(encoding="utf-8").lower()
     for made_up in ("post_private_repl", "comment_settings", "/comments", "/posts"):
         assert made_up not in src, made_up
     html = Path("app/static/index.html").read_text(encoding="utf-8")
-    assert "function cmGuide" in html and "data-hcm" in html and "/api/botcake/comment-done" in html
+    assert "function cmGuide" not in html and "data-hcm" not in html and "/api/botcake/comment-done" not in html
+    assert "Cấu hình bình luận" not in html and 'id="pmCr"' in html and "comment_reply" in html
 
 
 def test_4c_auto_and_manual_at_same_time_no_duplicate():

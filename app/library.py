@@ -270,6 +270,8 @@ def save_page_configs(items: list[dict[str, Any]]) -> int:
             p["botcake_enabled"] = bool(it["botcake_enabled"])
         if "botcake_auto" in it:
             p["botcake_auto"] = bool(it["botcake_auto"])
+        if "comment_reply" in it:
+            p["comment_reply"] = bool(it["comment_reply"])
         if "slots" in it:
             p["slots"] = sorted({int(x) for x in it["slots"] if int(x) in (1, 2)})
         n += 1

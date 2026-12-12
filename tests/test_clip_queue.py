@@ -75,6 +75,28 @@ def test_3_ui_shows_status_and_refreshes_after_save():
     assert '<span class="badge b-green">Chưa đăng</span>' not in h
 
 
+def test_4_no_clip_no_link_saved():
+    """Page chưa có video đúng ngày/buổi -> báo rõ, không lưu (12/12/2026). Có clip -> lưu bình thường."""
+    from app import links, shopee
+
+    class NoNet:
+        def open(self, req, timeout=0):
+            import urllib.error
+            raise urllib.error.URLError("offline")
+    shopee.opener_factory = NoNet
+    text = "Set 1:\nÁo: https://s.shopee.vn/X1"
+    r = links.save(PAGE, "12.12.2", text)                     # Page có clip 12.12.1 nhưng KHÔNG có 12.12.2
+    assert not r["ok"] and r["no_clip"] and links.NO_CLIP in r["message"]
+    assert not db.get_link(PAGE, "12.12.2")
+    assert not links.draft(PAGE, "12.12.2", text)["ok"]
+    rows = {x["code"]: x for x in links.list_for_day("2026-12-12")["rows"]}
+    assert rows["12.12.1"]["has_clip"] is True and rows["12.12.2"]["has_clip"] is False
+    assert links.save(PAGE, "11.12.1", text)["ok"]            # đúng Page đã có clip -> lưu bình thường
+    h = Path("app/static/index.html").read_text(encoding="utf-8")
+    assert "Page này chưa có video cho ngày/buổi đã chọn, không lưu được link" in h and "function lkClipCheck" in h
+    assert "$('#lkSave').disabled = none" in h
+
+
 if __name__ == "__main__":
     n = 0
     try:

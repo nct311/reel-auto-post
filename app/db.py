@@ -86,6 +86,16 @@ CREATE TABLE IF NOT EXISTS captions (
     created_at  TEXT NOT NULL,
     PRIMARY KEY (page_folder, code)
 );
+CREATE TABLE IF NOT EXISTS comment_watch (
+    job_id TEXT PRIMARY KEY, page_folder TEXT NOT NULL, code TEXT NOT NULL, page_id TEXT NOT NULL,
+    post_id TEXT NOT NULL, started_at TEXT NOT NULL, until TEXT NOT NULL, status TEXT NOT NULL,
+    last_scan TEXT, replied INTEGER NOT NULL DEFAULT 0, messaged INTEGER NOT NULL DEFAULT 0,
+    error_code TEXT, error TEXT, error_at TEXT
+);
+CREATE TABLE IF NOT EXISTS comment_seen (
+    comment_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, from_id TEXT, from_name TEXT, created_time TEXT,
+    seen_at TEXT NOT NULL, reply_id TEXT, reply_error TEXT, messaged_at TEXT, message_error TEXT
+);
 CREATE TABLE IF NOT EXISTS botcake_packs (
     page_folder   TEXT NOT NULL,
     code          TEXT NOT NULL,
@@ -366,6 +376,12 @@ def page_scan_failed(page_folder: str, message: str) -> None:
 
 def all_clips() -> list[dict[str, Any]]:
     return [dict(r) for r in _q("SELECT * FROM drive_clips ORDER BY page_folder, month, day, session, name")]
+
+
+def has_clip(page_folder: str, code: str) -> bool:
+    """Lần quét Drive gần nhất có clip đúng Page + mã ngày.tháng.buổi (mã đọc được) không."""
+    return bool(_q("SELECT 1 FROM drive_clips WHERE page_folder=? AND code_key=? "
+                   "AND (code_error IS NULL OR code_error='') LIMIT 1", (page_folder, code)))
 
 
 def clips_by_ids(ids: list[str]) -> list[dict[str, Any]]:
