@@ -326,7 +326,7 @@
         <div class="muted">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption, chờ Facebook hiện gợi ý giỏ hàng rồi bấm chọn trước khi Đăng. Không thấy gợi ý giỏ / chưa đăng nhập / Facebook bắt kiểm tra thì KHÔNG đăng qua trình duyệt - đăng qua API như cũ và Lịch sử ghi lý do.</div>
         <div class="row" style="margin-top:4px"><button class="btn-secondary" id="pmBrLogin">Mở Facebook để đăng nhập (via của Page)</button> <span id="pmBrSt" class="muted"></span></div>
       </div>
-      <div id="pmCrInfo" class="small muted" style="margin:2px 0 0 22px">Cần token Page có quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement, pages_messaging. Khi bật, tắt mục Bình luận của Page này trong Botcake để không trả lời 2 lần.</div>
+      <div id="pmCrInfo" class="small muted" style="margin:2px 0 0 22px">Cần token Page có quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement, pages_messaging. Khi bật, tắt mục Bình luận của Page này trong Botcake để không trả lời 2 lần.<br>Quét comment mỗi 30 giây trong 24 giờ đầu sau khi đăng, thưa dần sau đó (chưa dùng webhook: tool chạy trên máy, Meta chỉ gửi webhook tới địa chỉ HTTPS công khai). Câu rep có tên khách ở đầu (chữ thường - Facebook không cho Page gắn thẻ cá nhân qua API) và nhắc khách xem mục Tin nhắn chờ.</div>
       <div class="row" style="margin-top:14px;justify-content:flex-end">
         <button class="btn-danger" id="pmDel" style="margin-right:auto">Xóa Page khỏi app</button>
         <button class="btn-secondary" id="pmCancel">Hủy</button>
@@ -1037,6 +1037,7 @@ function bcLine(j){
   const CC = {watching:'--blue', ended:'--green', error:'--red', paused:'--sub', off:'--sub'};
   return `<div class="small" style="color:var(${b.result==='ok'?'--green':b.result==='fail'?'--red':b.result==='running'?'--blue':'--sub'})">${esc(b.text)}</div>`
     + (c ? `<div class="small" style="color:var(${CC[c.state]||'--sub'})">${c.state==='error'?'⚠ ':''}${esc(c.text)}</div>` : '')
+    + (j.cart_comment && j.cart_comment.text ? `<div class="small" style="color:var(${{posted:'--green',error:'--red',unsure:'--red',waiting:'--blue'}[j.cart_comment.state]||'--sub'})">${j.cart_comment.state==='error'||j.cart_comment.state==='unsure'?'⚠ ':''}${esc(j.cart_comment.text)}${j.cart_comment.can_retry?` <button class="btn-secondary" data-ccretry="${esc(j.id)}">Đăng lại comment</button>`:''}</div>` : '')
     + (j.cart ? `<div class="small" style="color:var(${{done:'--green',browser:'--green',fallback:'--red'}[j.cart.state]||'--sub'})">${{done:'✓',browser:'✓',fallback:'⚠'}[j.cart.state]||'ⓘ'} ${esc(j.cart.text)}</div>` : '');
 }
 // Khối "Đã lưu link": theo đúng trạng thái bài (Đăng ngay chỉ khi chưa có bài đang đăng / đã đăng)
@@ -1245,6 +1246,8 @@ const REPOST_ST = ['CANCELLED','FAILED'], DEL_BLOCK = ['QUEUED','POSTING','RETRY
 const histReload = () => { histStamp = null; return refreshHistory(true); };
 // 1 bộ lắng nghe cho cả bảng (dòng được vá lại không làm mất nút)
 $('#histRows').addEventListener('click', e => {
+  const ccr = e.target.closest('[data-ccretry]');
+  if(ccr){ e.stopPropagation(); busy(ccr, async () => { const r = await api('/api/cart-comment/retry', {method:'POST', body: JSON.stringify({id: ccr.dataset.ccretry})}); toast(r.message); await histReload(); }); return; }
   const del = e.target.closest('[data-hdel]'), re = e.target.closest('[data-hre]'), hbc = e.target.closest('[data-hbc]');
   if(hbc){
     busy(hbc, async () => {

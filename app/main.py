@@ -422,6 +422,18 @@ def browser_status(page: str = ""):
     return {**browser_post.login_status(via["id"]), "via": via["name"]}
 
 
+@app.post("/api/cart-comment/retry")
+def cart_comment_retry(body: dict[str, Any] = Body(...)):
+    from . import cart_comment
+    job = db.get_job(str(body.get("id", "")))
+    if not job:
+        raise HTTPException(404, "Không tìm thấy bài.")
+    r = cart_comment.retry(job)
+    if not r["ok"]:
+        raise HTTPException(400, r["message"])
+    return r
+
+
 @app.post("/api/comment-reply/check")
 def comment_reply_check(body: dict[str, Any] = Body(...)):
     """Kiểm tra token Page có đủ quyền đọc / rep / nhắn riêng bình luận (không trả token)."""

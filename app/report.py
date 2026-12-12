@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import botcake_push, comment_reply
+from . import botcake_push, cart_comment, comment_reply
 from . import config as cfg
 from . import db
 from . import meta_client as meta
@@ -107,6 +107,7 @@ def history(*, day_from: str = "", day_to: str = "", page: str = "", status: str
             j["botcake"] = botcake_push.status_for(j["page_folder"], j["code"])
             j["comment_reply"] = comment_reply.status_for_job(j)
             j["cart"] = pub.cart_info(j)
+            j["cart_comment"] = cart_comment.status_text(j)
         out.append(j)
     total = len(out)
     pages = max(1, -(-total // per_page))

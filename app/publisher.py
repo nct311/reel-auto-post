@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import botcake_push, browser_post, comment_reply, video_check
+from . import botcake_push, browser_post, cart_comment, comment_reply, video_check
 from . import config as cfg
 from . import caption as caption_mod
 from . import db
@@ -71,6 +71,10 @@ def cart_info(job: dict[str, Any]) -> dict[str, str]:
         return {"state": "fallback", "code": code,
                 "text": f"Giỏ hàng: CHƯA gắn - đăng qua trình duyệt không được (mã {code}: "
                         f"{browser_post.REASON.get(code, code)}) nên tool đã đăng qua API; link trong caption chỉ là link bấm được."}
+    if cart_comment.get(str(job.get("post_id") or "")).get("status") == cart_comment.POSTED:
+        return {"state": "comment", "text": "Giỏ hàng: Reel đăng qua API (không có lệnh gắn giỏ) - tool đã đăng comment "
+                                            "Set link của Page để Facebook quét link. Giỏ có hiện hay không chưa xác nhận "
+                                            "được qua API: mở Reel bằng tài khoản khách để kiểm tra."}
     return {"state": "api_no_cart", "text": CART_API_TEXT}
 POSTED = "POSTED"                  # Reel + comment link đã đăng (comment không đứng đầu / chưa kiểm được)
 COMMENT_FAILED = "COMMENT_FAILED"  # Reel đã lên, comment link lỗi
@@ -363,7 +367,10 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
                     error_message="Đã bấm Đăng qua trình duyệt nhưng tool chưa xác nhận được Reel. Mở Page kiểm tra rồi "
                                   "bấm 'Đã có trên Page' hoặc 'Chưa có - đăng lại' (tool không tự đăng lại để tránh 2 Reel).")
     if job["step"] == "HISTORY_SAVED":
-        job = _finalize_posted(job)  # bài cũ dừng ở bước comment: chốt Đã đăng, không đăng comment
+        job = _finalize_posted(job)  # bài cũ dừng ở bước comment: chốt Đã đăng
+        tok = _token_for(job.get("page_id") or "")
+        if tok and not (bool(s["dry_run"]) or bool(job["dry_run"])):
+            cart_comment.post_after_reel(job, tok, s, sleep=_sleep)   # chỉ 1 lần / Reel (khóa theo post_id)
         botcake_push.auto_after_post(job, s)
         return job
 
@@ -597,6 +604,8 @@ def _after_finish(job: dict[str, Any], s: dict[str, Any], token: str) -> dict[st
     db.set_state("next_real_post_at", _fmt(_now() + timedelta(minutes=int(s.get("jitter_min", 10)))))
     log.info("REEL_POSTED job=%s page=%s code=%s post=%s", job["id"], job["page_folder"], job["code"], ref)
     job = _finalize_posted(job)
+    if post_id:   # 13/12/2026: Page tự đăng 1 comment Set link ngay khi có post_id để Facebook quét link -> giỏ hàng
+        cart_comment.post_after_reel(job, token, s, sleep=_sleep)
     # có post_id -> tự đẩy Botcake NGAY (trước bước kiểm Reel 1-2 phút) để Lịch sử không treo "Chưa đẩy Botcake"
     botcake_push.auto_after_post(job, s)
     comment_reply.start_watch(job, s)   # tool tự rep + nhắn riêng comment 7 ngày (Page bật công tắc)
@@ -663,7 +672,7 @@ def _finalize_posted(job: dict[str, Any]) -> dict[str, Any]:
     """Reel đã lên: chốt Đã đăng. Từ 10/12/2026 KHÔNG đăng comment / ghim link nữa -
     link Set của bài chỉ đưa vào Botcake (flow + keyword), khách nhắn inbox thì Botcake trả link."""
     _set(job, POSTED, step="DONE", comment_status="OFF", error_code=None, error_message=None,
-         msg="Reel đã đăng - không đăng comment (link Set đưa vào Botcake)")
+         msg="Reel đã đăng")
     _snapshot("after_job")
     return job
 
@@ -923,6 +932,7 @@ def view() -> dict[str, Any]:
             j["botcake"] = botcake_push.status_for(j["page_folder"], j["code"])
             j["comment_reply"] = comment_reply.status_for_job(j)
             j["cart"] = cart_info(j)
+            j["cart_comment"] = cart_comment.status_text(j)
             j["reel_url"] = reel_url(j)
             j["posted_at"] = posted_at(j)
     pages = cfg.load_pages()

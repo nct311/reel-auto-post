@@ -6,7 +6,11 @@ Chỉ dùng Graph API theo tài liệu Meta, token Page:
                       dài quá thì nhiều comment liên tiếp, mỗi comment 1 Set)
 - Nhắn riêng 1 lần:   POST /{page_id}/messages  recipient={"comment_id": ...}      (quyền pages_messaging,
                       chỉ khi can_reply_privately = true, trong 7 ngày kể từ lúc comment - tài liệu Private Replies)
-Theo dõi mỗi bài 7 ngày sau khi đăng, quét mỗi SCAN_SEC giây. Bỏ comment của chính Page; mỗi comment chỉ xử lý
+Theo dõi mỗi bài 7 ngày sau khi đăng. Quét (13/12/2026 bản 0.9.4): 30 giây trong 24 giờ đầu, 2 phút tới ngày thứ 3,
+5 phút sau đó; mỗi Page quét trong luồng riêng; Meta báo giới hạn tần suất thì chỉ Page đó giãn 5 -> 60 phút.
+Chưa dùng webhook: tài liệu Webhooks yêu cầu địa chỉ HTTPS có chứng chỉ hợp lệ (không nhận tự ký), tool chạy trên
+máy (127.0.0.1) nên Meta không gửi tới được. Gắn thẻ (mention) người comment: tài liệu chỉ có cú pháp @[page-id] cho
+Page (cần duyệt) - không có cách gắn thẻ cá nhân, nên tên khách chỉ là chữ thường ở đầu câu rep. Bỏ comment của chính Page; mỗi comment chỉ xử lý
 1 lần (bảng comment_seen, khóa = comment_id). Bật / tắt theo từng Page (pages.yaml: comment_reply, mặc định tắt).
 Botcake giữ nguyên phần từ khóa inbox - module này không đụng Botcake.
 Token / App Secret không bao giờ ghi log.
@@ -26,7 +30,13 @@ from . import meta_client as meta
 from .logs import log
 
 WATCH_DAYS = 7
-SCAN_SEC = 150                      # 2,5 phút
+SCAN_STEPS = ((24, 30), (72, 120), (10 ** 6, 300))   # (bài đăng chưa quá N giờ, quét mỗi X giây)
+SCAN_SEC = SCAN_STEPS[0][1]
+LOOP_SEC = 10
+RL_STEPS_MIN = (5, 10, 20, 40, 60)                    # giãn quét 1 Page khi Meta báo giới hạn tần suất
+INBOX_HINT = "Chưa thấy tin nhắn thì bạn kiểm tra mục Tin nhắn chờ nhé."
+SCAN_MODE = ("Quét comment mỗi 30 giây (24 giờ đầu), thưa dần sau đó - chưa dùng webhook vì Meta chỉ gửi webhook "
+             "tới địa chỉ HTTPS công khai, tool đang chạy trên máy")
 MSG_MAX = 2000                      # giới hạn 1 tin nhắn văn bản Messenger
 PUBLIC_REPLY = botcake_push.COMMENT_REPLY
 NEED = {"read": ("pages_read_engagement", "pages_read_user_content"),
@@ -176,16 +186,23 @@ def set_blocks(link: dict[str, Any]) -> list[str]:
     return out
 
 
-def public_parts(link: dict[str, Any], limit: int = COMMENT_MAX) -> list[str]:
+def opening(name: str = "") -> str:
+    """Câu mở đầu rep công khai. Tên khách là chữ thường (Graph API không có cách gắn thẻ cá nhân)."""
+    nm = " ".join(str(name or "").split())
+    return f"{'@' + nm + ' ' if nm else ''}{PUBLIC_REPLY} {INBOX_HINT}"
+
+
+def public_parts(link: dict[str, Any], limit: int = COMMENT_MAX, name: str = "") -> list[str]:
     """Rep công khai (12/12/2026): câu mở đầu + đủ Set link. Dài quá giới hạn thì chia nhiều comment liên tiếp,
     mỗi comment 1 Set (comment đầu có câu mở đầu); 1 Set vẫn quá dài thì tách theo dòng - không cắt mất link."""
+    head = opening(name)
     blocks = set_blocks(link)
-    full = "\n".join([PUBLIC_REPLY, *blocks])
+    full = "\n".join([head, *blocks])
     if len(full) <= limit:
         return [full]
     parts: list[str] = []
     for i, b in enumerate(blocks):
-        text = f"{PUBLIC_REPLY}\n{b}" if i == 0 else b
+        text = f"{head}\n{b}" if i == 0 else b
         if len(text) <= limit:
             parts.append(text)
             continue
@@ -197,7 +214,7 @@ def public_parts(link: dict[str, Any], limit: int = COMMENT_MAX) -> list[str]:
             cur.append(ln)
         if cur:
             parts.append("\n".join(cur))
-    return parts or [PUBLIC_REPLY]
+    return parts or [head]
 
 
 def reply_public(comment_id: str, token: str, s: dict[str, Any], text: str = PUBLIC_REPLY) -> str:
@@ -233,24 +250,72 @@ def _clear_error(job_id: str) -> None:
     db._q("UPDATE comment_watch SET error_code=NULL, error=NULL, error_at=NULL WHERE job_id=?", (job_id,))
 
 
+# ---------------- nhịp quét + giới hạn tần suất theo từng Page ----------------
+def interval_sec(w: dict[str, Any], now: datetime | None = None) -> int:
+    now = now or _now()
+    try:
+        age_h = (now - datetime.strptime(w["started_at"][:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=now.tzinfo)
+                 ).total_seconds() / 3600
+    except (KeyError, TypeError, ValueError):
+        age_h = 0
+    return next(sec for hours, sec in SCAN_STEPS if age_h < hours)
+
+
+def rate_state(folder: str) -> dict[str, Any]:
+    raw = db.get_state(f"comment_rl:{folder}")
+    try:
+        return json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
+
+
+def _rate_limited(w: dict[str, Any], page: dict[str, Any], e: meta.GraphError) -> None:
+    folder = w["page_folder"]
+    st = rate_state(folder)
+    lvl = min(int(st.get("level", -1)) + 1, len(RL_STEPS_MIN) - 1)
+    until = _fmt(_now() + timedelta(minutes=RL_STEPS_MIN[lvl]))
+    db.set_state(f"comment_rl:{folder}", json.dumps({"level": lvl, "until": until, "code": _err_code(e)}))
+    name = page.get("page_name") or folder
+    msg = (f"Meta giới hạn tần suất gọi API của Page {name} (mã {_err_code(e)}) - giãn quét comment Page này "
+           f"{RL_STEPS_MIN[lvl]} phút, tới {until[11:16]} quét lại; các Page khác vẫn chạy bình thường.")
+    for r in db._q("SELECT job_id FROM comment_watch WHERE page_folder=? AND status=?", (folder, WATCHING)):
+        _set_error(r["job_id"], "COMMENT_RATE_LIMIT", msg)
+    log.warning("COMMENT_RATE_LIMIT page=%s code=%s wait_min=%s", name, _err_code(e), RL_STEPS_MIN[lvl])
+
+
+def _rate_ok(folder: str) -> None:
+    """Đọc comment được lại: bỏ trạng thái giãn quét + lỗi giới hạn tần suất của Page."""
+    if db.get_state(f"comment_rl:{folder}"):
+        db.set_state(f"comment_rl:{folder}", "")
+        for r in db._q("SELECT job_id FROM comment_watch WHERE page_folder=? AND error_code='COMMENT_RATE_LIMIT'",
+                       (folder,)):
+            _clear_error(r["job_id"])
+
+
 def scan_one(w: dict[str, Any], page: dict[str, Any], token: str, s: dict[str, Any]) -> dict[str, int]:
     jid, pid, name = w["job_id"], w["page_id"], page.get("page_name") or w["page_folder"]
     db._q("UPDATE comment_watch SET last_scan=? WHERE job_id=?", (_fmt(_now()), jid))
     try:
         comments = list_comments(w["post_id"], token, s)
     except meta.GraphError as e:
+        if e.kind == meta.RATE_LIMIT:
+            _rate_limited(w, page, e)
+            return {"new": 0, "replied": 0, "messaged": 0}
         msg = (_perm_text(page, list(NEED["read"])) if _is_perm(e) else e.message)
         _set_error(jid, "COMMENT_READ_" + _err_code(e), msg)
         log.warning("COMMENT_READ_FAIL page=%s post=%s code=%s", name, w["post_id"], _err_code(e))
         return {"new": 0, "replied": 0, "messaged": 0}
+    _rate_ok(w["page_folder"])
     link = db.get_link(w["page_folder"], w["code"]) or {}
     got = {"new": 0, "replied": 0, "messaged": 0}
     problem: tuple[str, str] | None = None
+    from . import cart_comment
+    own = cart_comment.own_comment_ids()   # comment kích hoạt giỏ của Page (token có thể không trả "from")
     for c in comments:
         cid = str(c.get("id") or "")
         frm = c.get("from") or {}
-        if not cid or str(frm.get("id") or "") == str(pid):      # bỏ comment của chính Page
-            continue
+        if not cid or str(frm.get("id") or "") == str(pid) or cid in own or cid.rsplit("_", 1)[-1] in own:
+            continue                                               # bỏ comment của chính Page
         with _scan_lock:   # giữ chỗ trước khi gọi Meta -> không bao giờ trả lời trùng 1 comment
             if db._q("SELECT 1 FROM comment_seen WHERE comment_id=?", (cid,)):
                 continue
@@ -258,7 +323,7 @@ def scan_one(w: dict[str, Any], page: dict[str, Any], token: str, s: dict[str, A
                   "VALUES (?,?,?,?,?,?)", (cid, jid, str(frm.get("id") or ""), str(frm.get("name") or ""),
                                            str(c.get("created_time") or ""), _fmt(_now())))
         got["new"] += 1
-        parts = public_parts(link)
+        parts = public_parts(link, name=str(frm.get("name") or ""))
         sent = 0
         try:
             for part in parts:   # rep liên tiếp dưới đúng comment của khách, theo thứ tự Set
@@ -271,6 +336,11 @@ def scan_one(w: dict[str, Any], page: dict[str, Any], token: str, s: dict[str, A
             if len(parts) > 1:
                 log.info("COMMENT_REPLY_SPLIT page=%s comment=%s parts=%s", name, cid, len(parts))
         except meta.GraphError as e:
+            if e.kind == meta.RATE_LIMIT and sent == 0:   # chưa rep gì: bỏ giữ chỗ -> lần quét sau làm lại comment này
+                db._q("DELETE FROM comment_seen WHERE comment_id=?", (cid,))
+                got["new"] -= 1
+                _rate_limited(w, page, e)
+                return got
             db._q("UPDATE comment_seen SET reply_error=? WHERE comment_id=?",
                   (_err_code(e) + (f" (gửi được {sent}/{len(parts)} phần)" if sent else ""), cid))
             problem = ("COMMENT_REPLY_" + _err_code(e),
@@ -287,6 +357,10 @@ def scan_one(w: dict[str, Any], page: dict[str, Any], token: str, s: dict[str, A
             got["messaged"] += 1
             log.info("COMMENT_PRIVATE_SENT page=%s comment=%s message=%s", name, cid, mid)
         except meta.GraphError as e:
+            if e.kind == meta.RATE_LIMIT:
+                db._q("UPDATE comment_seen SET message_error=? WHERE comment_id=?", (_err_code(e), cid))
+                _rate_limited(w, page, e)
+                return got
             db._q("UPDATE comment_seen SET message_error=? WHERE comment_id=?", (_err_code(e), cid))
             problem = ("COMMENT_MESSAGE_" + _err_code(e),
                        _perm_text(page, list(NEED["message"])) if _is_perm(e) else e.message)
@@ -303,8 +377,28 @@ def scan_one(w: dict[str, Any], page: dict[str, Any], token: str, s: dict[str, A
     return got
 
 
-def tick() -> int:
-    """Gọi mỗi phút từ luồng nền. Trả số bài đã quét."""
+_page_busy: dict[str, threading.Lock] = {}
+
+
+def _scan_page(folder: str, watches: list[dict[str, Any]], page: dict[str, Any], token: str, s: dict[str, Any]) -> None:
+    lock = _page_busy.setdefault(folder, threading.Lock())
+    if not lock.acquire(blocking=False):      # Page này còn đang quét lượt trước (mạng chậm) -> bỏ lượt, Page khác vẫn chạy
+        return
+    try:
+        for w in watches:
+            st = rate_state(folder)
+            if st.get("until") and st["until"] > _fmt(_now()):
+                return
+            try:
+                scan_one(w, page, token, s)
+            except Exception as e:
+                log.warning("COMMENT_SCAN_ERROR job=%s %s", w["job_id"], type(e).__name__)
+    finally:
+        lock.release()
+
+
+def tick(threaded: bool = True) -> int:
+    """Gọi mỗi LOOP_SEC giây từ luồng nền. Mỗi Page quét trong luồng riêng. Trả số bài tới lượt quét."""
     from . import publisher as pub
     if pub.is_stopped():
         return 0
@@ -314,26 +408,34 @@ def tick() -> int:
         return 0
     now = _now()
     toks = cfg.load_tokens()
-    n = 0
+    due: dict[str, list[dict[str, Any]]] = {}
     for w in [dict(r) for r in db._q("SELECT * FROM comment_watch WHERE status=?", (WATCHING,))]:
         if w["until"] <= _fmt(now):
             db._q("UPDATE comment_watch SET status=? WHERE job_id=?", (ENDED, w["job_id"]))
             log.info("COMMENT_WATCH_END job=%s replied=%s messaged=%s", w["job_id"], w["replied"], w["messaged"])
             continue
-        if w["last_scan"] and w["last_scan"] > _fmt(now - timedelta(seconds=SCAN_SEC)):
+        if w["last_scan"] and w["last_scan"] > _fmt(now - timedelta(seconds=interval_sec(w, now) - 1)):
             continue
-        page = _page(w["page_folder"])
+        st = rate_state(w["page_folder"])
+        if st.get("until") and st["until"] > _fmt(now):   # Page đang bị Meta giới hạn -> chờ, Page khác vẫn quét
+            continue
+        due.setdefault(w["page_folder"], []).append(w)
+    n = 0
+    for folder, watches in due.items():
+        page = _page(folder)
         if not enabled(page):          # tắt công tắc: ngừng quét (bật lại thì quét tiếp)
             continue
-        token = toks.get(w["page_id"])
+        token = toks.get(watches[0]["page_id"])
         if not token:
-            _set_error(w["job_id"], "NO_TOKEN", f"Page {page.get('page_name')} chưa có token.")
+            for w in watches:
+                _set_error(w["job_id"], "NO_TOKEN", f"Page {page.get('page_name')} chưa có token.")
             continue
-        try:
-            scan_one(w, page, token, s)
-            n += 1
-        except Exception as e:
-            log.warning("COMMENT_SCAN_ERROR job=%s %s", w["job_id"], type(e).__name__)
+        n += len(watches)
+        if threaded:
+            threading.Thread(target=_scan_page, args=(folder, watches, page, token, s),
+                             name=f"comment-{folder}", daemon=True).start()
+        else:
+            _scan_page(folder, watches, page, token, s)
     return n
 
 
@@ -354,7 +456,7 @@ class Watcher:
                 tick()
             except Exception:
                 log.exception("COMMENT_REPLY_LOOP_ERROR")
-            time.sleep(60)
+            time.sleep(LOOP_SEC)
 
 
 watcher = Watcher()
@@ -381,5 +483,8 @@ def status_for_job(job: dict[str, Any]) -> dict[str, Any] | None:
         return {"state": "paused", "replied": w["replied"], "messaged": w["messaged"],
                 "text": f"Trả lời bình luận: tạm dừng (công tắc Page đang tắt) · {counts}"}
     until = w["until"]
-    return {"state": "watching", "replied": w["replied"], "messaged": w["messaged"],
-            "text": f"Trả lời bình luận: Đang theo dõi đến {until[8:10]}/{until[5:7]} {until[11:16]} · {counts}"}
+    sec = interval_sec(w)
+    every = f"quét mỗi {sec} giây" if sec < 60 else f"quét mỗi {sec // 60} phút"
+    return {"state": "watching", "replied": w["replied"], "messaged": w["messaged"], "scan_sec": sec, "mode": "poll",
+            "text": f"Trả lời bình luận: Đang theo dõi đến {until[8:10]}/{until[5:7]} {until[11:16]} · {every} "
+                    f"(chưa dùng webhook - tool chạy trên máy, Meta chỉ gửi webhook tới địa chỉ HTTPS công khai) · {counts}"}

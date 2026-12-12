@@ -170,7 +170,7 @@ def test_6_paste_sets_block_splits_and_builds_comment():
     assert r2["status"] == "READY" and r2["comment"] == r["comment"] and r2["caption"]["text"] == r["caption"]
 
 
-def test_7_real_post_sends_no_comment():
+def test_7_real_post_sends_cart_comment_once():
     """Đăng thật (Meta giả lập): comment gửi lên Meta đúng dòng link chính + Set 1, Set 2, Set 3 đủ tên + link,
     caption dòng đầu là link chính. Không gọi mạng thật."""
     from app import meta_client as meta
@@ -190,7 +190,8 @@ def test_7_real_post_sends_no_comment():
 
     def f_comment(object_id, token, version, message, timeout):
         sent["comment"], sent["target"] = message, object_id
-        return "c1"
+        sent["n"] = sent.get("n", 0) + 1
+        return "111_700_c1"
 
     meta.check_page_token = lambda *a, **k: {"ok": True, "code": "TOKEN_OK", "message": "ok"}
     meta.reels_start = lambda *a, **k: {"video_id": "900", "upload_url": ""}
@@ -213,7 +214,20 @@ def test_7_real_post_sends_no_comment():
         pub.publisher.run_due_once()
         job = db.get_job(e["job"]["id"])
         assert job["status"] == pub.POSTED, (job["status"], job["error_message"])
-        assert "comment" not in sent and job["comment_status"] == "OFF"   # 10/12/2026: không đăng comment ghim
+        # 13/12/2026: Page tự đăng 1 comment Set link ngay khi có post_id (để Facebook quét link -> giỏ hàng)
+        assert sent["target"] == "111_700" and sent["n"] == 1
+        lines = sent["comment"].split("\n")
+        assert lines[0] == "❤️ SET 1:" and lines[1].startswith("👉 ") and "https://s.shopee.vn/80EiREcqKI" in lines[1]
+        assert "❤️ SET 2:" in lines and "❤️ SET 3:" in lines and "Link mua" not in sent["comment"]
+        assert not any(w in sent["comment"] for w in ("đ ", "giá", "inbox"))       # không giá, không chữ thừa
+        job = db.get_job(e["job"]["id"])
+        assert job["comment_status"] == "CART_POSTED" and job["comment_id"] == "111_700_c1"
+        from app import cart_comment
+        assert cart_comment.status_text(job)["state"] == "posted" and "Đã đăng lúc" in cart_comment.status_text(job)["text"]
+        assert "chưa xác nhận" in pub.cart_info(job)["text"]                       # không báo giỏ đã hiện
+        # khởi động lại / đối chiếu lại / đăng lại bài cùng Reel: không đăng comment lần 2
+        pub._after_finish(db.get_job(e["job"]["id"]), {**SETTINGS, "dry_run": False}, "tok")
+        assert sent["n"] == 1
         assert sent["caption"].split("\n")[1] == f"Link mua giảm 20%: {LONG}"   # caption lên FB: dòng 2, link dài
         assert sent["caption"].split("\n")[-1].startswith("#") and "s.shopee.vn" not in sent["caption"]
     finally:

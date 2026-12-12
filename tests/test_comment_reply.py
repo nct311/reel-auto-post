@@ -66,7 +66,7 @@ def job(jid="j1"):
 
 def scan():
     db._q("UPDATE comment_watch SET last_scan=NULL")
-    return cr.tick()
+    return cr.tick(threaded=False)
 
 
 def posts():
@@ -98,7 +98,8 @@ def test_2_new_comment_public_reply_then_private_sets():
     assert scan() == 1
     assert [x[1] for x in posts() if x[0] == "PARAMS"] == ["v27.0/122129_1/comments"]
     params = next(x[2] for x in posts() if x[0] == "PARAMS")
-    assert params["message"] == ("Mình đã gửi đủ link vào inbox cho bạn rồi nhé ❤️\n❤️ SET 1:\n"
+    assert params["message"] == ("@Lan Anh Mình đã gửi đủ link vào inbox cho bạn rồi nhé ❤️ Chưa thấy tin nhắn thì bạn "
+                                 "kiểm tra mục Tin nhắn chờ nhé.\n❤️ SET 1:\n"
                                  "👉 Áo nâu: https://s.shopee.vn/A1\n👉 Chân váy: https://s.shopee.vn/A2\n"
                                  "❤️ SET 2:\n👉 Mẫu phải: Áo trắng: https://s.shopee.vn/B1")   # rep công khai đủ Set
     msg = next(x for x in CALLS if x[0] == "POST" and x[1] == f"{PID}/messages")
@@ -115,9 +116,9 @@ def test_2b_long_reply_split_one_set_per_comment_no_link_lost():
            for n in (1, 2, 3)]
     link = {"sets_json": json.dumps(big, ensure_ascii=False)}
     one = cr.public_parts(link)
-    assert len(one) == 1 and one[0].startswith(cr.PUBLIC_REPLY)
-    parts = cr.public_parts(link, limit=250)
-    assert len(parts) == 3 and parts[0].startswith(cr.PUBLIC_REPLY + "\n❤️ SET 1:")
+    assert len(one) == 1 and one[0].startswith(cr.PUBLIC_REPLY) and cr.INBOX_HINT in one[0]
+    parts = cr.public_parts(link, limit=340)
+    assert len(parts) == 3 and parts[0].startswith(cr.opening() + "\n❤️ SET 1:")
     assert parts[1].startswith("❤️ SET 2:") and parts[2].startswith("❤️ SET 3:")
     urls = [f"https://s.shopee.vn/S{n}x{i}" for n in (1, 2, 3) for i in range(5)]
     assert all(sum(u in p for p in parts) == 1 for u in urls)            # đủ link, không link nào bị cắt / lặp
@@ -179,6 +180,56 @@ def test_6_ends_after_7_days_and_stops_when_switched_off_or_emergency():
     db._q("UPDATE comment_watch SET until=?", (cr._fmt(cr._now() - timedelta(minutes=1)),))
     scan()
     assert not [x for x in CALLS if "122129" in x[1]] and cr.status_for_job(job())["state"] == "ended"
+
+
+def test_6b_fast_scan_steps_and_rate_limit_backs_off_only_that_page():
+    now = cr._now()
+    w = {"started_at": cr._fmt(now - timedelta(hours=2))}
+    assert cr.interval_sec(w, now) == 30                                    # 24 giờ đầu: 30 giây
+    assert cr.interval_sec({"started_at": cr._fmt(now - timedelta(hours=30))}, now) == 120
+    assert cr.interval_sec({"started_at": cr._fmt(now - timedelta(days=4))}, now) == 300
+    assert cr.LOOP_SEC <= 10
+    # 2 Page cùng theo dõi; Page A bị Meta giới hạn tần suất khi đọc comment
+    page_b = {**PAGE, "drive_folder": "B", "page_name": "Page B", "page_id": PID}
+    PAGES.append(page_b)
+    try:
+        db._q("UPDATE comment_watch SET status=?", (cr.WATCHING,))
+        db._q("UPDATE comment_watch SET until=?, started_at=?, error_code=NULL", (cr._fmt(now + timedelta(days=3)),
+                                                                                cr._fmt(now - timedelta(hours=1))))
+        db._q("DELETE FROM comment_watch WHERE job_id<>'j1'")
+        db._q("INSERT INTO comment_watch(job_id, page_folder, code, page_id, post_id, started_at, until, status, replied,"
+              " messaged) VALUES ('jb','B','12.12.1',?,?,?,?,?,0,0)", (PID, "B_post", cr._fmt(now),
+                                                                      cr._fmt(now + timedelta(days=7)), cr.WATCHING))
+        FAIL[f"{POST}/comments"] = meta.GraphError(meta.RATE_LIMIT, "META_RATE_LIMIT", "rate", 400, 80001)
+        COMMENTS[:] = []
+        CALLS.clear()
+        def fake_b(method, url, **k):
+            path = url.split("?")[0].replace(meta.GRAPH_HOST + "/v27.0/", "")
+            if path == "B_post/comments":
+                CALLS.append(("GET", path, None))
+                return {"data": []}
+            return fake_request(method, url, **k)
+        meta._request = fake_b
+        scan()
+        st = cr.status_for_job(job())
+        assert st["state"] == "error" and st["code"] == "COMMENT_RATE_LIMIT" and "giãn quét" in st["text"]
+        assert "các Page khác vẫn chạy" in st["text"]
+        assert ("GET", "B_post/comments", None) in CALLS                   # Page B vẫn quét
+        CALLS.clear()
+        scan()                                                              # Page A đang giãn -> không gọi Meta
+        assert not [x for x in CALLS if x[1] == f"{POST}/comments"] and ("GET", "B_post/comments", None) in CALLS
+        assert cr.rate_state(FOLDER)["level"] == 0
+        # hết giờ giãn + Meta đọc lại được -> bỏ lỗi, quét bình thường
+        FAIL.clear()
+        db.set_state(f"comment_rl:{FOLDER}", json.dumps({"level": 0, "until": cr._fmt(now - timedelta(minutes=1))}))
+        scan()
+        assert not cr.rate_state(FOLDER) and cr.status_for_job(job())["state"] == "watching"
+        assert "quét mỗi 30 giây" in cr.status_for_job(job())["text"] and "chưa dùng webhook" in cr.status_for_job(job())["text"]
+    finally:
+        meta._request = fake_request
+        PAGES.remove(page_b)
+        FAIL.clear()
+        db._q("DELETE FROM comment_watch WHERE job_id='jb'")
 
 
 def test_7_ui_has_switch_and_no_manual_modal():
