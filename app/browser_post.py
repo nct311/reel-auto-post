@@ -52,6 +52,14 @@ NAME_LABEL_RE = re.compile(r"Tên liên kết|Link name|Tên hiển thị", re.I
 VALID_RE = re.compile(r"hợp lệ|đã xác minh|valid|verified", re.I)
 INVALID_RE = re.compile(r"không hợp lệ|không được hỗ trợ|không thể dùng|invalid|not supported", re.I)
 SAVE_RE = re.compile(r"^\s*(Lưu|Save)\s*$", re.I)
+# khung đăng Reel 12/2026: không còn ô chọn file sẵn trên trang - phải bấm "Thêm video" để Facebook mở hộp chọn file
+ADD_VIDEO_RE = re.compile(r"^\s*(Thêm video|Tải video lên|Add video|Upload video)\s*$", re.I)
+UPLOAD_MENU_RE = re.compile(r"tải lên từ (máy tính|thiết bị)|upload from (computer|device)|chọn tệp|select file", re.I)
+COMPOSER_RE = re.compile(r"Tạo thước phim|Create reel|File phương tiện|Chi tiết về thước phim", re.I)
+UPLOADING_RE = re.compile(r"đang tải lên|đang xử lý|uploading|processing|\b\d{1,3}\s?%", re.I)
+CAPTION_LABEL_RE = re.compile(r"^\s*(Mô tả|Description)\b", re.I)
+CAPTION_PH_RE = re.compile(r"Cho người xem biết|mô tả thước phim|Describe your reel|Tell viewers", re.I)
+URL_PH_RE = re.compile(r"URL|https?://|Dán liên kết|Nhập liên kết|Paste (a )?link|Enter (a )?link", re.I)
 LINK_NAME = "Link giảm 20%"
 
 # lỗi TRƯỚC khi bấm Đăng -> publisher đăng qua API thay thế
@@ -78,9 +86,10 @@ REASON = {
     UI_CHANGED: "không tìm thấy nút / ô cần thao tác trên giao diện Facebook (giao diện có thể đã đổi)",
     NO_BROWSER: "máy không mở được Chrome / Chromium đóng kèm / Edge để đăng qua trình duyệt (bản cài thiếu Chromium thì "
                 "tải bản Setup mới cài đè)",
-    NO_AFFIL: "Facebook không hiện dòng \"Bạn đang chia sẻ liên kết tiếp thị? Hãy tùy chỉnh liên kết...\" sau khi dán caption",
+    NO_AFFIL: "đã dán link Shopee chính vào caption nhưng Facebook không nhận diện link: không nhảy ra giỏ hàng / biểu ngữ "
+              "sản phẩm, không hiện nút Tùy chỉnh bên trái khung đăng Reel",
     LINK_NOT_OK: "nhập link Shopee chính vào ô URL nhưng không thấy dấu tích xanh xác nhận link hợp lệ",
-    BANNER_UI: "không tìm thấy nút Tùy chỉnh / cửa sổ Thêm liên kết sản phẩm / ô URL / ô Tên liên kết / nút Lưu",
+    BANNER_UI: "không tìm thấy nút / ô để gắn biểu ngữ sản phẩm trên giao diện Facebook (đã tìm theo chữ hiển thị)",
     BANNER_STOP: "chưa gắn được biểu ngữ sản phẩm và Page đặt \"dừng hẳn\" khi lỗi đăng qua trình duyệt",
     NO_LIB: "bản cài chưa có thư viện điều khiển trình duyệt (Playwright) - tải bản Setup mới cài đè để dùng đăng qua "
             "trình duyệt (nút Cập nhật trong app chỉ thay code, không cài thêm thư viện)",
@@ -190,7 +199,136 @@ def login_status(via_id: str) -> dict[str, Any]:
     saved = db.get_state(f"browser_login:{via_id}")
     return {"open": bool(st.get("open")), "logged_in_at": saved or "", "message": st.get("message", ""),
             "window_logged": bool(st.get("logged")), "state": st.get("state", ""),
-            "method": db.get_state(f"browser_login_method:{via_id}") or ""}
+            "method": db.get_state(f"browser_login_method:{via_id}") or "",
+            "logged_out_at": "" if saved else (db.get_state(f"browser_logout:{via_id}") or ""),
+            "logout_reason": "" if saved else (db.get_state(f"browser_logout_reason:{via_id}") or ""),
+            "checked_at": db.get_state(f"browser_checked:{via_id}") or "",
+            "checking": bool(_checking.get(via_id))}
+
+
+def _mark_login(via_id: str, method: str, uid: str = "") -> None:
+    """Ghi đăng nhập thành công (thời gian ghi sau cùng: lúc giao diện thấy "đã đăng nhập" thì mọi thứ đã lưu xong)."""
+    if uid:
+        db.set_state(f"browser_uid:{via_id}", uid)
+    db.set_state(f"browser_login_method:{via_id}", method)
+    db.set_state(f"browser_logout_reason:{via_id}", "")
+    db.set_state(f"browser_logout:{via_id}", "")
+    db.set_state(f"browser_login:{via_id}", db.now_iso())
+
+
+def mark_logged_out(via_id: str, reason: str) -> None:
+    """Phiên không còn dùng được (hết hạn / Facebook bắt đăng nhập lại / xác minh / chủ shop bấm Đăng xuất):
+    trạng thái đổi thành Đã đăng xuất kèm lý do; không đăng qua trình duyệt tới khi đăng nhập lại."""
+    if db.get_state(f"browser_login:{via_id}"):
+        log.warning("BROWSER_LOGGED_OUT via=%s reason=%s", via_id, reason[:80])
+    db.set_state(f"browser_logout_reason:{via_id}", reason)
+    db.set_state(f"browser_logout:{via_id}", db.now_iso())
+    db.set_state(f"browser_login:{via_id}", "")
+
+
+R_EXPIRED = "phiên đăng nhập / cookie Facebook trong hồ sơ của via đã hết hạn"
+R_NO_SESSION = "hồ sơ trình duyệt của via không còn phiên đăng nhập Facebook"
+R_RELOGIN = "Facebook bắt đăng nhập lại (phiên hết hạn hoặc đã đăng xuất trên Facebook)"
+R_VERIFY = "Facebook đang yêu cầu xác minh tài khoản - mở Facebook để đăng nhập và tự xác minh"
+R_USER = "bạn đã bấm Đăng xuất trong tool"
+
+
+def _cookie_session(ctx: Any, now: float | None = None) -> tuple[bool, str, str]:
+    """Kiểm phiên trong hồ sơ, chỉ đọc cookie trên máy (không mở trang): (còn phiên, lý do nếu không, c_user)."""
+    now = time.time() if now is None else now
+    ck = {c.get("name"): c for c in ctx.cookies("https://www.facebook.com")}
+    need = [ck.get(n) for n in FB_NEED]
+    if not all(need):
+        return False, R_NO_SESSION, ""
+    if any(0 < float(c.get("expires") or -1) < now for c in need):
+        return False, R_EXPIRED, ""
+    return True, "", str(ck["c_user"].get("value") or "")
+
+
+_checking: dict[str, bool] = {}
+
+
+def check_session(via_id: str, online: bool = False, s: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Kiểm lại phiên đăng nhập của via. online=False: chỉ đọc cookie trong hồ sơ (mở Cài đặt Page, không vào Facebook).
+    online=True (nút Kiểm tra lại): mở facebook.com bằng hồ sơ của via, chỉ đọc trang - không bấm / gõ gì."""
+    if (_login.get(via_id) or {}).get("open"):
+        return {**login_status(via_id), "ok": True, "message": "Cửa sổ đăng nhập đang mở - chưa kiểm tra lại."}
+    if not online and not db.get_state(f"browser_login:{via_id}"):
+        return {**login_status(via_id), "ok": True}           # đã đăng xuất / chưa đăng nhập: không cần mở hồ sơ
+    if playwright_factory is _playwright and not available():
+        return {**login_status(via_id), "ok": False, "message": "Chưa kiểm tra được: " + REASON[NO_LIB] + "."}
+    if not _lock(via_id).acquire(blocking=False):
+        return {**login_status(via_id), "ok": True, "message": "Via đang đăng bài qua trình duyệt - kiểm tra lại sau."}
+    s = s or cfg.load_settings()
+    _checking[via_id] = True
+    msg, ok = "", True
+    try:
+        with playwright_factory() as pw:
+            ctx = _launch(pw, via_id, headless=True if not online else bool(s.get("browser_headless", False)))
+            try:
+                alive, why, uid = _cookie_session(ctx)
+                if not alive:
+                    mark_logged_out(via_id, why)
+                elif online:
+                    pg = ctx.pages[0] if ctx.pages else ctx.new_page()
+                    for extra in list(ctx.pages)[1:]:
+                        try:
+                            extra.close()
+                        except Exception:
+                            pass
+                    pg.goto(LOGIN_URL, wait_until="commit", timeout=120000)
+                    state = _wait_for(lambda: (lambda x: x if x in ("challenge", "login", "logged") else None)(
+                        _window_state(ctx)[0]), 45, 2) or "loading"
+                    if state == "challenge":
+                        mark_logged_out(via_id, R_VERIFY)
+                    elif state == "login":
+                        mark_logged_out(via_id, R_RELOGIN)
+                    elif state == "logged":
+                        if not db.get_state(f"browser_login:{via_id}"):
+                            _mark_login(via_id, db.get_state(f"browser_login_method:{via_id}") or "window", uid)
+                    else:
+                        ok, msg = False, "Facebook tải quá lâu - chưa kết luận được, trạng thái giữ nguyên. Thử lại sau."
+            finally:
+                ctx.close()
+        db.set_state(f"browser_checked:{via_id}", db.now_iso())
+    except Exception as e:
+        ok, msg = False, f"Chưa kiểm tra được phiên đăng nhập ({type(e).__name__}) - trạng thái giữ nguyên."
+        log.warning("BROWSER_CHECK_FAIL via=%s %s", via_id, type(e).__name__)
+    finally:
+        _checking[via_id] = False
+        _lock(via_id).release()
+    st = login_status(via_id)
+    return {**st, "ok": ok, "message": msg or ("Via đã đăng nhập Facebook." if st["logged_in_at"]
+                                                 else "Via đã đăng xuất Facebook: " + (st["logout_reason"] or R_NO_SESSION) + ".")}
+
+
+def logout(via_id: str) -> dict[str, Any]:
+    """Đăng xuất via khỏi hồ sơ trình duyệt của tool: xóa cookie Facebook trong hồ sơ trên máy này
+    (không vào Facebook, không bấm gì). Lần sau phải đăng nhập lại (mở Facebook hoặc dán cookie)."""
+    if (_login.get(via_id) or {}).get("open"):
+        return {**login_status(via_id), "ok": False, "message": "Cửa sổ đăng nhập đang mở - đóng cửa sổ đó trước rồi bấm Đăng xuất."}
+    if playwright_factory is _playwright and not available():
+        return {**login_status(via_id), "ok": False, "message": "Chưa đăng xuất được: " + REASON[NO_LIB] + "."}
+    if not _lock(via_id).acquire(blocking=False):
+        return {**login_status(via_id), "ok": False, "message": "Via đang đăng bài / kiểm tra qua trình duyệt - chờ xong rồi bấm Đăng xuất."}
+    try:
+        with playwright_factory() as pw:
+            ctx = _launch(pw, via_id, headless=True)
+            try:
+                ctx.clear_cookies()
+                left = any(c.get("name") in FB_NEED for c in ctx.cookies("https://www.facebook.com"))
+            finally:
+                ctx.close()
+        if left:
+            return {**login_status(via_id), "ok": False, "message": "Chưa xóa được phiên đăng nhập trong hồ sơ - thử lại."}
+        mark_logged_out(via_id, R_USER)
+        log.info("BROWSER_LOGOUT via=%s", via_id)
+        return {**login_status(via_id), "ok": True, "message": "Đã đăng xuất: đã xóa phiên Facebook trong hồ sơ trình duyệt của via."}
+    except Exception as e:
+        log.warning("BROWSER_LOGOUT_FAIL via=%s %s", via_id, type(e).__name__)
+        return {**login_status(via_id), "ok": False, "message": f"Chưa đăng xuất được ({type(e).__name__})."}
+    finally:
+        _lock(via_id).release()
 
 
 WAIT_VERIFY = ("Đang chờ xác minh tài khoản: Facebook yêu cầu xác minh (chọn hình / mã 2 bước / xác nhận danh tính). "
@@ -298,8 +436,7 @@ def open_login(via_id: str, wait_sec: float = 45) -> dict[str, Any]:
                                 + _uid_warning(via_id, uid)
                 st["logged"] = True
                 st["uid"] = uid
-                db.set_state(f"browser_login_method:{via_id}", "window")
-                db.set_state(f"browser_login:{via_id}", db.now_iso())
+                _mark_login(via_id, "window")
         elif state == "login":
             st["message"] = "Chưa đăng nhập - tự nhập tài khoản Facebook của via trong cửa sổ Chrome (tool không gõ mật khẩu)."
         st["state"] = state            # đặt sau cùng: lúc báo "logged" thì phiên đã ghi xong
@@ -373,7 +510,7 @@ def open_login(via_id: str, wait_sec: float = 45) -> dict[str, Any]:
             elif st.get("logged"):
                 st["message"] = ("Đã thấy đăng nhập nhưng hồ sơ không giữ được phiên sau khi đóng Chrome - mở lại đăng nhập, "
                                  "hoặc dán cookie của via.")
-                db.set_state(f"browser_login:{via_id}", "")
+                mark_logged_out(via_id, "hồ sơ trình duyệt không giữ được phiên sau khi đóng Chrome")
             elif st.get("state") == "challenge":
                 st["message"] = ("Cửa sổ đã đóng khi Facebook còn đang chờ xác minh tài khoản - mở lại và tự hoàn tất "
                                  "xác minh trên cửa sổ Chrome.")
@@ -594,9 +731,7 @@ def login_cookie(via_id: str, page: dict[str, Any], text: str, s: dict[str, Any]
                 if kept:
                     uid = next((c["value"] for c in pc["cookies"] if c["name"] == "c_user"), "")
                     warn = _uid_warning(via_id, uid)
-                    db.set_state(f"browser_uid:{via_id}", uid)
-                    db.set_state(f"browser_login:{via_id}", db.now_iso())
-                    db.set_state(f"browser_login_method:{via_id}", "cookie")
+                    _mark_login(via_id, "cookie", uid)
                     res["message"] = f"Đã đăng nhập Facebook bằng cookie: tài khoản mở được khung đăng Reel của Page {page.get('page_name')}." + warn
                     log.info("BROWSER_COOKIE_OK via=%s page=%s n=%s", via_id, page.get("page_name"), len(pc["cookies"]))
                 else:
@@ -637,6 +772,77 @@ def _pause() -> None:
     time.sleep(PAUSE_SEC)
 
 
+def _first_visible(ways: list[Callable[[], Any]]) -> Any | None:
+    """Thử lần lượt nhiều cách tìm (theo vai trò + chữ, nhãn, chữ hiển thị, placeholder ...), lấy phần tử hiện đầu tiên."""
+    for way in ways:
+        try:
+            el = _visible(way())
+        except Exception:
+            el = None
+        if el is not None:
+            return el
+    return None
+
+
+def _find_button(scope: Any, rx: re.Pattern) -> Any | None:
+    """Nút theo chữ hiển thị - không theo vị trí cố định: nút / liên kết / mục menu / aria-label / chữ trên nút."""
+    return _first_visible([lambda: scope.get_by_role("button", name=rx), lambda: scope.get_by_role("link", name=rx),
+                           lambda: scope.get_by_role("menuitem", name=rx), lambda: scope.get_by_label(rx),
+                           lambda: scope.get_by_text(rx)])
+
+
+_CUSTOM_X = ("normalize-space(.)='Tùy chỉnh' or normalize-space(.)='Tuỳ chỉnh' or normalize-space(.)='Customize' "
+             "or normalize-space(.)='Customise'")
+_FORM_X = ("contains(., 'Chi tiết về thước phim') or contains(., 'File phương tiện') or contains(., 'Reel details') "
+           "or contains(., 'Mô tả')")
+_PREVIEW_X = "contains(., 'Bình luận') or contains(., 'Comment')"
+
+
+def _form_scopes(box: Any, pg: Any) -> list[Any]:
+    """Phần bên trái khung đăng Reel (cột nhập: File phương tiện / Chi tiết về thước phim / Mô tả), KHÔNG gồm khung
+    xem trước bên phải. Tìm theo chữ của các khối, không theo tọa độ. Dự phòng: khối chứa dòng "liên kết tiếp thị"."""
+    return [box.locator(f"xpath=ancestor::div[.//text()[{_FORM_X}]][not(.//text()[{_PREVIEW_X}])][last()]"),
+            pg.get_by_text(AFFIL_RE).locator(f"xpath=ancestor::div[.//*[{_CUSTOM_X}]][1]")]
+
+
+def _custom_left(pg: Any, box: Any) -> Any | None:
+    """Nút Tùy chỉnh Facebook hiện bên trái khung đăng sau khi nhận diện link (giỏ hàng / biểu ngữ sản phẩm).
+    Chỉ tìm trong phần đó - không lấy nút Tùy chỉnh ở chỗ khác trên trang."""
+    for sc in _form_scopes(box, pg):
+        try:
+            area = _visible(sc)
+        except Exception:
+            area = None
+        if area is not None:
+            btn = _find_button(area, CUSTOM_RE)
+            if btn is not None:
+                return btn
+    return None
+
+
+def _find_dialog(pg: Any) -> Any | None:
+    """Cửa sổ "Thêm liên kết sản phẩm": hộp thoại có chữ đó; không có vai trò dialog thì lấy khối chứa tiêu đề."""
+    return _first_visible([lambda: pg.get_by_role("dialog").filter(has_text=DIALOG_RE),
+                           lambda: pg.locator("[aria-modal=true]").filter(has_text=DIALOG_RE),
+                           lambda: pg.get_by_text(DIALOG_RE).locator("xpath=ancestor::div[.//input][1]")])
+
+
+def _textboxes(scope: Any) -> list[Any]:
+    out = []
+    try:
+        loc = scope.locator("input:not([type=hidden]):not([type=file]):not([type=checkbox]), textarea, [contenteditable=true]")
+        for i in range(min(loc.count(), 8)):
+            el = loc.nth(i)
+            try:
+                if el.is_visible():
+                    out.append(el)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return out
+
+
 def _body_text(pg: Any) -> str:
     try:
         return (pg.inner_text("body") or "")[:20000]   # chữ đang hiện, không đọc mã nguồn trang
@@ -657,7 +863,57 @@ def _page_state(pg: Any) -> str:
             return "composer"
     except Exception:
         pass
+    if _find_button(pg, ADD_VIDEO_RE) is not None:   # khung đăng mới: nút "Thêm video"
+        return "composer"
     return ""
+
+
+def _upload_clip(pg: Any, clip_file: str) -> str:
+    """Đưa clip vào khung đăng. Trả '' nếu đã đưa, ngược lại là chỗ không thấy. Không gõ đường dẫn vào hộp thoại
+    của Windows: Facebook mở hộp chọn file thì tool nhận hộp đó và giao file trực tiếp."""
+    try:
+        if pg.locator("input[type=file]").count():
+            pg.locator("input[type=file]").first.set_input_files(clip_file)
+            return ""
+    except Exception:
+        pass
+    btn = _find_button(pg, ADD_VIDEO_RE)
+    if btn is None:
+        return "nút Thêm video (cũng không có ô chọn file)"
+    try:
+        with pg.expect_file_chooser(timeout=15000) as fc:
+            btn.click()
+        fc.value.set_files(clip_file)
+        return ""
+    except Exception:
+        pass
+    _pause()
+    try:   # bấm Thêm video mà Facebook hiện menu / ô chọn file thay vì mở hộp chọn file
+        if pg.locator("input[type=file]").count():
+            pg.locator("input[type=file]").first.set_input_files(clip_file)
+            return ""
+    except Exception:
+        pass
+    item = _find_button(pg, UPLOAD_MENU_RE)
+    if item is None:
+        return "hộp chọn file sau khi bấm Thêm video"
+    try:
+        with pg.expect_file_chooser(timeout=15000) as fc:
+            item.click()
+        fc.value.set_files(clip_file)
+        return ""
+    except Exception:
+        return "hộp chọn file sau khi bấm mục tải lên"
+
+
+def _caption_box(pg: Any) -> Any | None:
+    return _first_visible([lambda: pg.get_by_role("textbox", name=CAPTION_LABEL_RE),
+                           lambda: pg.get_by_label(CAPTION_LABEL_RE),
+                           lambda: pg.get_by_role("textbox", name=CAPTION_PH_RE),
+                           lambda: pg.get_by_placeholder(CAPTION_PH_RE),
+                           lambda: pg.locator("[contenteditable=true][role=textbox]"),
+                           lambda: pg.locator("div[contenteditable=true]"),
+                           lambda: pg.locator("textarea")])
 
 
 def _wait_for(fn: Callable[[], Any], seconds: float, step: float = 1.0) -> Any:
@@ -671,48 +927,75 @@ def _wait_for(fn: Callable[[], Any], seconds: float, step: float = 1.0) -> Any:
 
 
 def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name: str,
-            s: dict[str, Any]) -> tuple[bool, str, str]:
-    """Gắn biểu ngữ sản phẩm. Trả (ok, mã lỗi, chi tiết). Chỉ bấm khi thấy đúng chữ / nút."""
+            s: dict[str, Any], box: Any = None) -> tuple[bool, str, str]:
+    """Gắn biểu ngữ sản phẩm. Trả (ok, mã lỗi, chi tiết "bước ...: không thấy ..."). Mỗi nút / ô tìm theo chữ hiển thị
+    bằng nhiều cách, chờ theo giao diện thật; không thấy thì dừng (không bấm mù theo vị trí / thời gian)."""
     if not main_link:
         return False, LINK_NOT_OK, "bài chưa có link Shopee chính"
     wait = int(s.get("browser_cart_wait_sec", 60))
-    if not _wait_for(lambda: _visible(pg.get_by_text(AFFIL_RE)), wait, 2):
-        return False, NO_AFFIL, f"chờ {wait} giây"
-    btn = _wait_for(lambda: _visible(pg.get_by_role("button", name=CUSTOM_RE)), 10, 1)
+    box = box if box is not None else _caption_box(pg)
+    # chờ Facebook nhận diện link trong caption: giỏ hàng / biểu ngữ sản phẩm nhảy ra, nút Tùy chỉnh hiện bên trái
+    btn = _wait_for(lambda: _custom_left(pg, box) if box is not None else None, wait, 2)
     if not btn:
-        return False, BANNER_UI, "nút Tùy chỉnh"
+        return False, NO_AFFIL, (f"bước chờ nút Tùy chỉnh: đã dán link vào caption, chờ {wait} giây Facebook không nhận diện "
+                                 "link / không hiện nút \"Tùy chỉnh\" bên trái khung đăng Reel")
+    shot(pg, "thay_nut_tuy_chinh")
     btn.click()
     _pause()
-    dlg = _wait_for(lambda: _visible(pg.get_by_role("dialog").filter(has_text=DIALOG_RE)), 20, 1)
+    dlg = _wait_for(lambda: _find_dialog(pg), 20, 1)
     if not dlg:
-        return False, BANNER_UI, "cửa sổ Thêm liên kết sản phẩm"
+        return False, BANNER_UI, "bước mở cửa sổ: bấm Tùy chỉnh nhưng không thấy cửa sổ \"Thêm liên kết sản phẩm\""
     shot(pg, "cua_so_them_lien_ket")
-    url_in = _visible(dlg.get_by_label(URL_LABEL_RE)) or _visible(dlg.locator("input[type=url]")) \
-        or _visible(dlg.get_by_role("textbox").first)
+    url_in = _first_visible([lambda: dlg.get_by_label(URL_LABEL_RE), lambda: dlg.get_by_role("textbox", name=URL_LABEL_RE),
+                             lambda: dlg.get_by_placeholder(URL_PH_RE), lambda: dlg.locator("input[type=url]")])
+    boxes = [] if url_in else _textboxes(dlg)
+    if not url_in and boxes:
+        url_in = boxes[0]                 # ô đầu tiên trong cửa sổ Thêm liên kết sản phẩm là ô URL
     if not url_in:
-        return False, BANNER_UI, "ô URL"
+        return False, BANNER_UI, "bước nhập link: trong cửa sổ Thêm liên kết sản phẩm không thấy ô \"URL\""
     url_in.fill(main_link)
     _pause()
     ok = _wait_for(lambda: "bad" if _visible(dlg.get_by_text(INVALID_RE)) else
                    (_visible(dlg.get_by_label(VALID_RE)) or _visible(dlg.get_by_role("img", name=VALID_RE))), 30, 1)
     shot(pg, "da_nhap_url")
     if not ok or ok == "bad":
-        return False, LINK_NOT_OK, "Facebook báo link không hợp lệ" if ok == "bad" else "chờ 30 giây"
-    name_in = _visible(dlg.get_by_label(NAME_LABEL_RE))
+        return False, LINK_NOT_OK, ("bước nhập link: Facebook báo link không hợp lệ" if ok == "bad"
+                                    else "bước nhập link: chờ 30 giây không thấy dấu tích xanh")
+    name_in = _first_visible([lambda: dlg.get_by_label(NAME_LABEL_RE), lambda: dlg.get_by_role("textbox", name=NAME_LABEL_RE),
+                              lambda: dlg.get_by_placeholder(NAME_LABEL_RE)])
     if not name_in:
-        return False, BANNER_UI, "ô Tên liên kết"
+        rest = [b for b in _textboxes(dlg) if not _same(b, url_in) and _value(b) != main_link]
+        name_in = rest[0] if len(rest) == 1 else None   # chỉ còn đúng 1 ô ngoài ô URL -> ô Tên liên kết
+    if not name_in:
+        return False, BANNER_UI, "bước đổi tên: không thấy ô \"Tên liên kết\""
     name_in.fill(link_name)
     _pause()
-    save = _visible(dlg.get_by_role("button", name=SAVE_RE))
+    save = _find_button(dlg, SAVE_RE)
     if not save or not save.is_enabled():
-        return False, BANNER_UI, "nút Lưu"
+        return False, BANNER_UI, "bước Lưu: không thấy nút \"Lưu\"" + ("" if not save else " bấm được")
     save.click()
     _pause()
-    closed = _wait_for(lambda: not _visible(pg.get_by_role("dialog").filter(has_text=DIALOG_RE)), 20, 1)
+    closed = _wait_for(lambda: _find_dialog(pg) is None, 20, 1)
     shot(pg, "da_luu_bieu_ngu")
     if not closed:
-        return False, BANNER_UI, "bấm Lưu nhưng cửa sổ Thêm liên kết sản phẩm không đóng"
+        return False, BANNER_UI, "bước Lưu: bấm Lưu nhưng cửa sổ Thêm liên kết sản phẩm không đóng"
     return True, "", ""
+
+
+def _value(el: Any) -> str:
+    try:
+        return str(el.input_value() or "").strip()
+    except Exception:
+        return ""
+
+
+def _same(a: Any, b: Any) -> bool:
+    if a is b:
+        return True
+    try:
+        return bool(a.evaluate("(x, y) => x === y", b.element_handle()))
+    except Exception:
+        return False
 
 
 def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption: str,
@@ -729,6 +1012,13 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                                                + REASON[NOT_LOGGED_IN])
         return out
     vid = via["id"]
+    if not db.get_state(f"browser_login:{vid}"):   # chưa đăng nhập / đã đăng xuất: không mở trình duyệt để đăng
+        why = db.get_state(f"browser_logout_reason:{vid}") or ""
+        out.update(code=NOT_LOGGED_IN, message=(f"via {via.get('name')} đã đăng xuất Facebook ({why})" if why else
+                                                f"via {via.get('name')} chưa đăng nhập Facebook trong tool")
+                   + " - không đăng qua trình duyệt; đăng nhập lại trong Cài đặt Page > Đăng qua trình duyệt")
+        log.warning("BROWSER_POST_FAIL job=%s page=%s code=%s not_logged_in", job["id"], page.get("page_name"), NOT_LOGGED_IN)
+        return out
     if playwright_factory is _playwright and not available():
         out.update(code=NO_LIB, message=REASON[NO_LIB])
         log.warning("BROWSER_POST_FAIL job=%s page=%s code=%s", job["id"], page.get("page_name"), NO_LIB)
@@ -750,7 +1040,9 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
 
     def fail(pg: Any, code: str, detail: str = "") -> dict[str, Any]:
         if pg is not None:
-            shot(pg, "loi")
+            shot(pg, "loi")                 # chụp khung đăng Reel lúc không thấy nút / ô
+            if out["shots"]:
+                out["shot"] = out["shots"][-1]
         out.update(code=code, message=REASON.get(code, code) + (f" ({detail})" if detail else ""))
         log.warning("BROWSER_POST_FAIL job=%s page=%s code=%s submitted=%s %s", job["id"], page.get("page_name"),
                     code, out["submitted"], detail[:120])
@@ -763,6 +1055,10 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
             except Exception as e:
                 return fail(None, NO_BROWSER, str(e)[:120])
             try:
+                alive, why, _uid = _cookie_session(ctx)     # kiểm phiên trước khi vào Facebook
+                if not alive:
+                    mark_logged_out(vid, why)
+                    return fail(None, NOT_LOGGED_IN, "đã đăng xuất: " + why)
                 pg = ctx.pages[0] if ctx.pages else ctx.new_page()
                 for extra in list(ctx.pages)[1:]:   # chỉ 1 tab
                     try:
@@ -775,28 +1071,33 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 state = _wait_for(lambda: _page_state(pg), 60, 2)
                 shot(pg, "mo_khung_dang")
                 if state == "checkpoint":
-                    return fail(pg, CHECKPOINT)
+                    mark_logged_out(vid, R_VERIFY)
+                    return fail(pg, CHECKPOINT, "đã đăng xuất: " + R_VERIFY)
                 if state == "login":
-                    return fail(pg, NOT_LOGGED_IN)
-                # 1. tải clip
-                file_in = pg.locator("input[type=file]") if state == "composer" else None
-                if not file_in:
-                    return fail(pg, UI_CHANGED, "ô chọn video")
-                file_in.first.set_input_files(clip_file)
+                    mark_logged_out(vid, R_RELOGIN)
+                    return fail(pg, NOT_LOGGED_IN, "đã đăng xuất: " + R_RELOGIN)
+                # 1. tải clip: ô chọn file (giao diện cũ) hoặc nút "Thêm video" -> hộp chọn file (giao diện 12/2026)
+                if state != "composer":
+                    return fail(pg, UI_CHANGED, "bước mở khung đăng Reel: chờ 60 giây không thấy nút \"Thêm video\" / ô chọn video")
+                miss = _upload_clip(pg, clip_file)
+                if miss:
+                    return fail(pg, UI_CHANGED, "bước tải clip: không thấy " + miss)
                 _pause()
+                if not _wait_for(lambda: _find_button(pg, ADD_VIDEO_RE) is None or _visible(pg.locator("video"))
+                                 or _visible(pg.get_by_text(UPLOADING_RE)), 120, 2):
+                    return fail(pg, UI_CHANGED, "bước tải clip: đã giao file nhưng khung đăng không hiện video / tiến trình tải")
                 shot(pg, "da_chon_video")
                 # 2. dán caption (như dán tay: chèn cả khối chữ)
-                box = _wait_for(lambda: _visible(pg.locator("[contenteditable=true][role=textbox], "
-                                                            "div[contenteditable=true], textarea")), 120, 2)
+                box = _wait_for(lambda: _caption_box(pg), 120, 2)
                 if not box:
-                    return fail(pg, UI_CHANGED, "ô mô tả")
+                    return fail(pg, UI_CHANGED, "bước dán caption: không thấy ô \"Mô tả\"")
                 box.click()
                 _pause()
                 pg.keyboard.insert_text(caption)
                 _pause()
                 shot(pg, "da_dan_caption")
                 # 3. biểu ngữ sản phẩm: Tùy chỉnh -> URL link chính -> dấu tích xanh -> Tên liên kết -> Lưu
-                ok_b, bcode, bdetail = _banner(pg, shot, main_link, link_name, s)
+                ok_b, bcode, bdetail = _banner(pg, shot, main_link, link_name, s, box)
                 out.update(banner=ok_b, cart=ok_b, banner_code=bcode,
                            banner_message="" if ok_b else REASON.get(bcode, bcode) + (f" ({bdetail})" if bdetail else ""))
                 if ok_b:
@@ -807,19 +1108,18 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     return fail(pg, BANNER_STOP if on_banner_fail == "stop" else bcode, bdetail)
                 # 4. Tiếp -> Đăng (mỗi lần bấm Tiếp chờ giao diện đổi bước, không chờ mù theo giây)
                 for _ in range(4):
-                    nxt = _visible(pg.get_by_role("button", name=NEXT_RE))
-                    if not nxt or _visible(pg.get_by_role("button", name=POST_RE)):
+                    nxt = _find_button(pg, NEXT_RE)
+                    if not nxt or _find_button(pg, POST_RE):
                         break
                     before_txt = _body_text(pg)[:4000]
                     nxt.click()
                     _pause()
-                    if not _wait_for(lambda: _visible(pg.get_by_role("button", name=POST_RE))
-                                     or _body_text(pg)[:4000] != before_txt, 60, 1):
-                        return fail(pg, UI_CHANGED, "bấm Tiếp nhưng giao diện không chuyển bước")
+                    if not _wait_for(lambda: _find_button(pg, POST_RE) or _body_text(pg)[:4000] != before_txt, 60, 1):
+                        return fail(pg, UI_CHANGED, "bước Tiếp: bấm Tiếp nhưng giao diện không chuyển bước")
                 post_btn = _wait_for(lambda: (lambda b: b if b and b.is_enabled() else None)(
-                    _visible(pg.get_by_role("button", name=POST_RE))), 600, 5)   # chờ Facebook xử lý xong video
+                    _find_button(pg, POST_RE)), 600, 5)   # chờ Facebook xử lý xong video
                 if not post_btn:
-                    return fail(pg, UI_CHANGED, "nút Đăng")
+                    return fail(pg, UI_CHANGED, "bước Đăng: chờ 10 phút không thấy nút \"Đăng\" bấm được")
                 shot(pg, "truoc_khi_dang")
                 if on_submit:
                     on_submit()          # ghi mốc "đã bấm Đăng" TRƯỚC khi bấm -> mất điện cũng không đăng lại

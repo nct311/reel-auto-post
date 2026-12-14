@@ -91,6 +91,10 @@
   .dmyNative{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
   .pmLogin{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:4px}
   .pmLoginCol{min-width:0}
+  .pmBrState{margin-top:6px;padding:10px 12px;border-radius:8px;font-size:16px;font-weight:700;line-height:1.35;border:1px solid transparent}
+  .pmBrState.ok{background:#E3F4E7;color:var(--green);border-color:#BFE3C8} .pmBrState.bad{background:#FFE1E6;color:var(--red);border-color:#F6BCC6}
+  .pmBrState.wait{background:var(--line);color:var(--sub)}
+  .pmBrState .sub{display:block;font-size:13px;font-weight:500;margin-top:2px}
   #pmBrCk{width:100%;box-sizing:border-box;margin-top:6px;font:12px/1.4 Consolas,monospace;border:1px solid var(--line2);border-radius:6px;padding:6px 8px;resize:vertical;-webkit-text-security:disc}
   .pmBox button{max-width:100%;white-space:normal;padding-top:6px;padding-bottom:6px;line-height:1.3}
   @media (max-width:560px){.pmWrap{padding:6px}.pmHead,.pmBody,.pmFoot{padding-left:12px;padding-right:12px}.pmFoot #pmDel{margin-right:0!important;flex:1 1 100%}}
@@ -373,6 +377,10 @@
             <label class="f" for="pmBrFail" style="margin-top:10px;font-size:13px">Khi đăng qua trình duyệt không được (chưa gắn được biểu ngữ sản phẩm)</label>
             <select id="pmBrFail"><option value="post">Đăng qua API thay thế (không có biểu ngữ), Lịch sử báo lý do - mặc định</option><option value="stop">Dừng hẳn, không đăng bài đó</option></select>
             <label class="f" style="margin-top:12px;font-size:13px">Đăng nhập Facebook cho via</label>
+            <div id="pmBrState" class="pmBrState wait">Đang xem trạng thái đăng nhập...</div>
+            <div id="pmBrActs" class="row hidden" style="margin-top:6px"><button class="btn-secondary" id="pmBrRecheck">Kiểm tra lại</button><button class="btn-secondary" id="pmBrLogout">Đăng xuất</button></div>
+            <div id="pmBrActMsg" class="small" style="margin-top:4px"></div>
+            <div id="pmBrLoginBox">
             <div class="pmLogin">
               <div class="pmLoginCol">
                 <div class="muted">Cách 1: mở Facebook và tự đăng nhập 1 lần.</div>
@@ -386,7 +394,8 @@
                 <div class="muted" style="margin-top:4px">Cookie chỉ nạp vào hồ sơ trình duyệt riêng của via trên máy này: không hiện lại, không ghi log, không gửi đi đâu.</div>
               </div>
             </div>
-            <div id="pmBrSt" class="muted" style="margin-top:8px"></div>
+            </div>
+            <div id="pmBrSt" class="muted" style="margin-top:8px">Tool tự kiểm tra lại phiên mỗi khi mở Cài đặt Page (đọc cookie trong hồ sơ của via) và trước mỗi lần đăng Reel qua trình duyệt. Phiên hết hạn / Facebook bắt đăng nhập lại / bắt xác minh thì trạng thái đổi thành Đã đăng xuất và tool không đăng qua trình duyệt tới khi đăng nhập lại.</div>
             <div id="pmBrCkMsg" style="margin-top:4px"></div>
           </div>
         </div></details>
@@ -827,13 +836,13 @@ function openPageModal(f){
   $('#pmTitle').textContent = 'Cài đặt: ' + p.page_name;
   $('#pmId').value = p.page_id || '';
   const sl = p.slots || [1,2];
-  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true; $('#pmBr').checked = p.browser_cart === true; $('#pmBrFail').value = p.browser_banner_fail === 'stop' ? 'stop' : 'post'; pmBrStatus();
+  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true; $('#pmBr').checked = p.browser_cart === true; $('#pmBrFail').value = p.browser_banner_fail === 'stop' ? 'stop' : 'post'; pmBrAutoCheck();
   const ti = p.token_info || {};
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
   $('#pmFolderTxt').textContent = f;
   renderBcKey(p);
-  $('#pmBcKey').value = ''; $('#pmBuTok').value = ''; $('#pmBrCk').value = ''; $('#pmBrCkMsg').innerHTML = ''; $('#pmBrLoginMsg').innerHTML = ''; $('#pmBrDone').classList.add('hidden');
+  $('#pmBcKey').value = ''; $('#pmBuTok').value = ''; $('#pmBrCk').value = ''; $('#pmBrCkMsg').innerHTML = ''; $('#pmBrLoginMsg').innerHTML = ''; $('#pmBrActMsg').innerHTML = ''; $('#pmBrDone').classList.add('hidden');
   const need = pmChips(p);
   document.querySelectorAll('#pageModal .pmSec').forEach(d => d.open = need.includes(d.dataset.sec));
   if(!need.length) document.querySelector('#pageModal .pmSec[data-sec="info"]').open = true;
@@ -900,13 +909,47 @@ function pmClose(){ $('#pageModal').style.display = 'none'; document.body.style.
 $('#pmCancel').onclick = $('#pmX').onclick = pmClose;
 document.addEventListener('keydown', e => { if(e.key === 'Escape' && $('#pageModal').style.display === 'flex' && !document.querySelector('.dlg:not(.hidden)')) pmClose(); });
 // đăng qua trình duyệt để có giỏ hàng: cảnh báo rõ khi bật + đăng nhập Facebook 1 lần cho via (tool không gõ mật khẩu)
-async function pmBrStatus(){
-  $('#pmBrSt').textContent = ''; pmBrLast = null;
-  try { const st = await api('/api/browser/status?page=' + encodeURIComponent(pmFolder));
-    $('#pmBrSt').textContent = `${/^via\b/i.test(st.via) ? '' : 'Via '}${st.via}: ` + (st.open ? (st.message || 'cửa sổ đăng nhập đang mở') : st.logged_in_at ? `đã đăng nhập Facebook${st.method === 'cookie' ? ' bằng cookie' : ''} (lúc ${dmy(st.logged_in_at)})` : 'chưa đăng nhập Facebook trong hồ sơ của tool');
-    pmBrChip(st); $('#pmBrDone').classList.toggle('hidden', !st.open);
-  } catch(e){ $('#pmBrSt').textContent = e.message; }
+// trạng thái đăng nhập của via: dòng to ngay dưới "Đăng nhập Facebook cho via" (xanh = đã đăng nhập, đỏ = chưa / đã đăng xuất)
+function pmBrShow(st){
+  const box = $('#pmBrState'), via = `${/^via\b/i.test(st.via || '') ? '' : 'Via '}${st.via || ''}`;
+  const logged = !!st.logged_in_at && !st.open;
+  box.className = 'pmBrState ' + (st.open ? 'wait' : logged ? 'ok' : 'bad');
+  box.innerHTML = st.open ? `${esc(via)}: cửa sổ đăng nhập đang mở<span class="sub">${esc(st.message || '')}</span>`
+    : logged ? `✓ Đã đăng nhập Facebook - ${esc(via)} (lúc ${dmy(st.logged_in_at)})<span class="sub">${st.method === 'cookie' ? 'Đăng nhập bằng cookie' : 'Đăng nhập qua cửa sổ Facebook'}${st.checked_at ? ' · kiểm tra lần cuối ' + dmy(st.checked_at) : ''}${st.checking ? ' · đang kiểm tra lại...' : ''}</span>`
+    : st.logged_out_at ? `✗ Đã đăng xuất Facebook - ${esc(via)} (lúc ${dmy(st.logged_out_at)})<span class="sub">Lý do: ${esc(st.logout_reason || 'không rõ')}. Đăng nhập lại bên dưới - chưa đăng nhập thì tool không đăng qua trình duyệt.</span>`
+    : `✗ Chưa đăng nhập Facebook - ${esc(via)}<span class="sub">Đăng nhập bên dưới (mở Facebook hoặc dán cookie) - chưa đăng nhập thì tool không đăng qua trình duyệt.</span>`;
+  $('#pmBrActs').classList.toggle('hidden', !logged);
+  $('#pmBrLoginBox').classList.toggle('hidden', logged);
+  pmBrChip(st); $('#pmBrDone').classList.toggle('hidden', !st.open);
 }
+async function pmBrStatus(){
+  pmBrLast = null;
+  try { pmBrShow(await api('/api/browser/status?page=' + encodeURIComponent(pmFolder))); }
+  catch(e){ const b = $('#pmBrState'); b.className = 'pmBrState bad'; b.textContent = e.message; $('#pmBrActs').classList.add('hidden'); $('#pmBrLoginBox').classList.remove('hidden'); }
+}
+// mở Cài đặt Page: tự kiểm tra lại phiên (chỉ đọc cookie trong hồ sơ của via, không vào Facebook)
+async function pmBrAutoCheck(){
+  const f = pmFolder;
+  await pmBrStatus();
+  if(!pmBrLast || !pmBrLast.logged_in_at || pmBrLast.open) return;
+  try { const r = await api('/api/browser/check', {method:'POST', body: JSON.stringify({page: f, online: false})});
+    if(f === pmFolder) pmBrShow(r);
+  } catch(e){}
+}
+$('#pmBrRecheck').onclick = e => busy(e.target, async () => {
+  const m = $('#pmBrActMsg'); m.innerHTML = '<span class="muted">Đang mở Facebook bằng hồ sơ của via để kiểm tra (chỉ xem, không bấm gì)...</span>';
+  try { const r = await api('/api/browser/check', {method:'POST', body: JSON.stringify({page: pmFolder, online: true})});
+    pmBrShow(r); m.innerHTML = `<span style="color:var(${r.ok ? '--sub' : '--red'})">${esc(r.message || '')}</span>`;
+  } catch(err){ m.innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`; }
+});
+$('#pmBrLogout').onclick = e => busy(e.target, async () => {
+  if(!confirm('Đăng xuất via này khỏi hồ sơ trình duyệt của tool?\n\nTool xóa phiên Facebook trong hồ sơ của via trên máy này. Sau đó không đăng qua trình duyệt cho tới khi đăng nhập lại (mở Facebook hoặc dán cookie).')) return;
+  const m = $('#pmBrActMsg');
+  try { const r = await api('/api/browser/logout', {method:'POST', body: JSON.stringify({page: pmFolder})});
+    pmBrShow(r); m.innerHTML = `<span style="color:var(${r.ok ? '--sub' : '--red'})">${esc(r.message || '')}</span>`;
+    if(r.ok){ $('#pmBrLoginMsg').innerHTML = ''; $('#pmBrCkMsg').innerHTML = ''; }
+  } catch(err){ m.innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`; }
+});
 let pmBrLast = null;
 function pmBrChip(st){
   if(st !== undefined) pmBrLast = st;

@@ -562,13 +562,17 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
         db.update_job(job["id"], cart_status=cs)
         job["cart_status"] = cs
         why = r.get("banner_message") or r["message"]
+        if r.get("shot"):
+            why += f". Ảnh chụp khung đăng lúc dừng: {r['shot']}"
+        head = ("Không đăng qua trình duyệt vì via chưa đăng nhập / đã đăng xuất Facebook"
+                if r["code"] in (browser_post.NOT_LOGGED_IN, browser_post.CHECKPOINT) else "Chưa gắn được biểu ngữ sản phẩm")
         if on_fail == "stop":
             log.warning("BROWSER_STOP_PAGE job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
             return _set(job, HELD, error_code=browser_post.BANNER_STOP if r.get("banner_code") else r["code"],
-                        error_message=f"Chưa gắn được biểu ngữ sản phẩm: {why}. Page đặt \"dừng hẳn\" khi lỗi đăng qua "
+                        error_message=f"{head}: {why}. Page đặt \"dừng hẳn\" khi lỗi đăng qua "
                                       "trình duyệt nên tool KHÔNG đăng bài này (cả qua API). Xử lý xong rồi bấm Đăng lại, "
                                       "hoặc đổi cài đặt Page.")
-        db.add_event(job["id"], POSTING, "BROWSER", f"Chưa gắn được biểu ngữ sản phẩm: {why} - dừng phần trình duyệt, "
+        db.add_event(job["id"], POSTING, "BROWSER", f"{head}: {why} - dừng phần trình duyệt, "
                                                     "đăng qua API thay thế (không có biểu ngữ sản phẩm)")
         log.warning("BROWSER_FALLBACK_API job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
         return None

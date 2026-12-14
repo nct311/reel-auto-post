@@ -443,6 +443,23 @@ def browser_status(page: str = ""):
     return {**browser_post.login_status(via["id"]), "via": via["name"]}
 
 
+@app.post("/api/browser/check")
+def browser_check(body: dict[str, Any] = Body(...)):
+    """Kiểm lại phiên đăng nhập Facebook của via. online=false: chỉ đọc cookie trong hồ sơ (lúc mở Cài đặt Page);
+    online=true (nút Kiểm tra lại): mở facebook.com bằng hồ sơ của via, chỉ đọc trang."""
+    from . import browser_post
+    via = _browser_via(body)
+    return {**browser_post.check_session(via["id"], online=bool(body.get("online"))), "via": via["name"]}
+
+
+@app.post("/api/browser/logout")
+def browser_logout(body: dict[str, Any] = Body(...)):
+    """Đăng xuất via khỏi hồ sơ trình duyệt của tool (xóa cookie Facebook trong hồ sơ trên máy này)."""
+    from . import browser_post
+    via = _browser_via(body)
+    return {**browser_post.logout(via["id"]), "via": via["name"]}
+
+
 @app.post("/api/cart-comment/retry")
 def cart_comment_retry(body: dict[str, Any] = Body(...)):
     from . import cart_comment
