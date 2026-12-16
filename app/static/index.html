@@ -95,6 +95,10 @@
   .pmBrState.ok{background:#E3F4E7;color:var(--green);border-color:#BFE3C8} .pmBrState.bad{background:#FFE1E6;color:var(--red);border-color:#F6BCC6}
   .pmBrState.wait{background:var(--line);color:var(--sub)}
   .pmBrState .sub{display:block;font-size:13px;font-weight:500;margin-top:2px}
+  #waitBar{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:70;width:min(760px,calc(100vw - 32px));display:flex;flex-direction:column;gap:8px}
+  .waitItem{background:#FFF4D6;border:2px solid #E8B93A;border-radius:10px;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.18)}
+  .waitItem b{font-size:16px} .waitItem .row{margin-top:8px}
+  .pmTplSteps{margin:6px 0 0 18px;padding:0} .pmTplSteps li{margin:2px 0}
   #pmBrCk{width:100%;box-sizing:border-box;margin-top:6px;font:12px/1.4 Consolas,monospace;border:1px solid var(--line2);border-radius:6px;padding:6px 8px;resize:vertical;-webkit-text-security:disc}
   .pmBox button{max-width:100%;white-space:normal;padding-top:6px;padding-bottom:6px;line-height:1.3}
   @media (max-width:560px){.pmWrap{padding:6px}.pmHead,.pmBody,.pmFoot{padding-left:12px;padding-right:12px}.pmFoot #pmDel{margin-right:0!important;flex:1 1 100%}}
@@ -376,6 +380,16 @@
             <div class="muted" style="margin-top:4px">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption có link Shopee chính, chờ dòng "Bạn đang chia sẻ liên kết tiếp thị?" rồi bấm Tùy chỉnh, nhập link chính vào ô URL, chờ dấu tích xanh, nhập tên "Link giảm 20%", bấm Lưu, rồi mới Tiếp và Đăng. Tool chờ theo trạng thái thật trên giao diện; bước nào không thấy (không hiện Tùy chỉnh, link không có tích xanh, chưa đăng nhập, Facebook bắt kiểm tra tài khoản) thì dừng phần trình duyệt, không bấm Đăng, Lịch sử ghi rõ lý do và làm theo lựa chọn bên dưới. Cần bản Setup mới (có Playwright + Chromium), nút Cập nhật trong app không cài trình duyệt.</div>
             <label class="f" for="pmBrFail" style="margin-top:10px;font-size:13px">Khi đăng qua trình duyệt không được (chưa gắn được biểu ngữ sản phẩm)</label>
             <select id="pmBrFail"><option value="post">Đăng qua API thay thế (không có biểu ngữ), Lịch sử báo lý do - mặc định</option><option value="stop">Dừng hẳn, không đăng bài đó</option></select>
+            <label class="f" for="pmBrMode" style="margin-top:12px;font-size:13px">Cách đăng qua trình duyệt</label>
+            <select id="pmBrMode"><option value="auto">Tool tự tìm nút theo chữ (Thêm video, Tùy chỉnh, URL, Tên liên kết, Lưu)</option><option value="template">Theo mẫu thao tác của Page (bạn thao tác mẫu 1 lần, tool làm lại đúng thứ tự đó)</option></select>
+            <label class="pmChk"><input type="checkbox" id="pmBrStop"><span>Dừng ở bước caption để tôi thao tác tiếp: tool tự tải clip và dán caption có link Shopee chính, rồi đưa cửa sổ Facebook ra trước mặt và chờ. Bạn tự bấm Tùy chỉnh, nhập link chính, đổi tên, Lưu, rồi bấm <b>Tiếp</b> trong tool (tool bấm Tiếp + Đăng) hoặc <b>Hủy</b> (dừng bài đó). Ở chế độ này tool không tự bấm Tùy chỉnh hay đổi tên. Trong lúc chờ, các bài khác chờ theo.</span></label>
+            <div id="pmTplBox" style="margin-top:8px;border:1px solid var(--line2);border-radius:8px;padding:10px">
+              <div style="font-weight:600">Mẫu thao tác của Page</div>
+              <div id="pmTplInfo" class="small muted" style="margin-top:4px"></div>
+              <div class="row" style="margin-top:6px"><button class="btn-secondary" id="pmTplRec">Mở cửa sổ Facebook và thao tác mẫu</button><button class="btn-primary hidden" id="pmTplSave">Lưu mẫu (đã thao tác xong)</button><button class="btn-secondary hidden" id="pmTplCancel">Đóng không lưu</button><button class="btn-secondary hidden" id="pmTplDel">Xóa mẫu</button></div>
+              <div id="pmTplMsg" class="small" style="margin-top:4px"></div>
+              <div class="small muted" style="margin-top:4px">Tool mở khung đăng Reel của Page bằng hồ sơ trình duyệt của via. Bạn tự làm 1 lần đầy đủ: Thêm video, dán link Shopee chính vào caption, chờ Facebook hiện Tùy chỉnh bên trái, Tùy chỉnh, nhập link chính, đổi tên "Link giảm 20%", Lưu, Tiếp, Đăng (bài mẫu sẽ đăng thật). Tool chỉ ghi chữ / nhãn của nút và ô, không ghi tọa độ, không ghi mật khẩu; caption và link lưu thành chỗ trống, lần sau dùng caption + link của bài đó. Facebook đổi giao diện thì bấm làm lại thao tác mẫu.</div>
+            </div>
             <label class="f" style="margin-top:12px;font-size:13px">Đăng nhập Facebook cho via</label>
             <div id="pmBrState" class="pmBrState wait">Đang xem trạng thái đăng nhập...</div>
             <div id="pmBrActs" class="row hidden" style="margin-top:6px"><button class="btn-secondary" id="pmBrRecheck">Kiểm tra lại</button><button class="btn-secondary" id="pmBrLogout">Đăng xuất</button></div>
@@ -561,6 +575,7 @@ Set 2:
   </section>
 </main>
 <div class="toast" id="toast"></div>
+<div id="waitBar" aria-live="polite"></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -836,7 +851,7 @@ function openPageModal(f){
   $('#pmTitle').textContent = 'Cài đặt: ' + p.page_name;
   $('#pmId').value = p.page_id || '';
   const sl = p.slots || [1,2];
-  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true; $('#pmBr').checked = p.browser_cart === true; $('#pmBrFail').value = p.browser_banner_fail === 'stop' ? 'stop' : 'post'; pmBrAutoCheck();
+  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true; $('#pmBr').checked = p.browser_cart === true; $('#pmBrFail').value = p.browser_banner_fail === 'stop' ? 'stop' : 'post'; $('#pmBrMode').value = p.browser_mode === 'template' ? 'template' : 'auto'; $('#pmBrStop').checked = p.browser_stop_caption !== undefined ? p.browser_stop_caption === true : p.browser_mode === 'template'; pmBrAutoCheck(); pmTplLoad();
   const ti = p.token_info || {};
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
@@ -905,7 +920,7 @@ $('#pmBcDel').onclick = e => busy(e.target, async () => {
   const r = await api('/api/botcake/key/delete', {method:'POST', body: JSON.stringify({page_folder: pmFolder})});
   toast(r.message); await bcKeyRefresh();
 });
-function pmClose(){ $('#pageModal').style.display = 'none'; document.body.style.overflow = ''; $('#pmBrCk').value = ''; }
+function pmClose(){ $('#pageModal').style.display = 'none'; document.body.style.overflow = ''; clearInterval(pmTplPoll); $('#pmBrCk').value = ''; }
 $('#pmCancel').onclick = $('#pmX').onclick = pmClose;
 document.addEventListener('keydown', e => { if(e.key === 'Escape' && $('#pageModal').style.display === 'flex' && !document.querySelector('.dlg:not(.hidden)')) pmClose(); });
 // đăng qua trình duyệt để có giỏ hàng: cảnh báo rõ khi bật + đăng nhập Facebook 1 lần cho via (tool không gõ mật khẩu)
@@ -936,6 +951,62 @@ async function pmBrAutoCheck(){
     if(f === pmFolder) pmBrShow(r);
   } catch(e){}
 }
+// mẫu thao tác của Page: chủ shop tự thao tác 1 lần trên cửa sổ Facebook, tool ghi các bước (chữ / nhãn, không tọa độ)
+let pmTplPoll = null;
+function pmTplShow(r){
+  const t = r.template || {}, rec = r.open;
+  const list = a => a && a.length ? '<ol class="pmTplSteps">' + a.map(x => `<li>${esc(x)}</li>`).join('') + '</ol>' : '';
+  $('#pmTplInfo').innerHTML = rec ? `<span class="badge b-yellow">Đang ghi thao tác mẫu</span> ${esc(r.message || '')}${r.steps.length ? '<div style="margin-top:4px">Đã ghi:</div>' + list(r.steps) : ''}`
+    : t.has ? `<span class="badge b-green">Đã có mẫu</span> lưu lúc ${dmy(t.saved_at)} - ${t.steps.length} bước:${list(t.steps)}${t.missing && t.missing.length ? `<div style="color:var(--red)">Mẫu còn thiếu: ${esc(t.missing.join(', '))} - làm lại thao tác mẫu cho đủ.</div>` : ''}`
+    : '<span class="badge b-grey">Chưa có mẫu</span> Bấm nút dưới để thao tác mẫu 1 lần.';
+  $('#pmTplRec').textContent = t.has ? 'Làm lại thao tác mẫu' : 'Mở cửa sổ Facebook và thao tác mẫu';
+  $('#pmTplRec').classList.toggle('hidden', !!rec); $('#pmTplSave').classList.toggle('hidden', !rec); $('#pmTplCancel').classList.toggle('hidden', !rec);
+  $('#pmTplDel').classList.toggle('hidden', !!rec || !t.has);
+  if(!rec && r.message) $('#pmTplMsg').innerHTML = `<span class="muted">${esc(r.message)}</span>`;
+}
+async function pmTplLoad(){
+  $('#pmTplMsg').innerHTML = '';
+  try { const r = await api('/api/browser/template?page=' + encodeURIComponent(pmFolder)); pmTplShow(r); if(r.open) pmTplWatch(); } catch(e){ $('#pmTplInfo').textContent = e.message; }
+}
+function pmTplWatch(){
+  clearInterval(pmTplPoll);
+  pmTplPoll = setInterval(async () => {
+    if($('#pageModal').style.display !== 'flex' || !pmFolder){ clearInterval(pmTplPoll); return; }
+    try { const r = await api('/api/browser/template?page=' + encodeURIComponent(pmFolder)); pmTplShow(r); if(!r.open) clearInterval(pmTplPoll); } catch(e){ clearInterval(pmTplPoll); }
+  }, 2000);
+}
+$('#pmTplRec').onclick = e => busy(e.target, async () => {
+  const m = $('#pmTplMsg'); m.innerHTML = '<span class="muted">Đang mở trình duyệt...</span>';
+  try { const r = await api('/api/browser/template/record', {method:'POST', body: JSON.stringify({page: pmFolder})});
+    m.innerHTML = `<span style="color:var(${r.ok ? '--sub' : '--red'})">${r.ok ? '' : '✗ '}${esc(r.message || '')}</span>`;
+    if(r.ok) pmTplWatch();
+  } catch(err){ m.innerHTML = `<span style="color:var(--red)">✗ ${esc(err.message)}</span>`; }
+});
+$('#pmTplSave').onclick = e => busy(e.target, async () => {
+  const r = await api('/api/browser/template/save', {method:'POST', body: JSON.stringify({page: pmFolder})});
+  pmTplShow(r);
+  if(r.template && r.template.has){ $('#pmBrMode').value = 'template'; $('#pmBrStop').checked = true; const p = pagesData.find(x => x.drive_folder === pmFolder); if(p){ p.browser_mode = 'template'; if(p.browser_stop_caption === undefined) p.browser_stop_caption = true; } }
+});
+$('#pmTplCancel').onclick = e => busy(e.target, async () => { pmTplShow(await api('/api/browser/template/cancel', {method:'POST', body: JSON.stringify({page: pmFolder})})); });
+$('#pmTplDel').onclick = e => busy(e.target, async () => {
+  if(!confirm('Xóa mẫu thao tác của Page này? Page sẽ đăng bằng cách tool tự tìm nút theo chữ cho tới khi thao tác mẫu lại.')) return;
+  pmTplShow(await api('/api/browser/template/delete', {method:'POST', body: JSON.stringify({page: pmFolder})})); $('#pmBrMode').value = 'auto';
+});
+// bài đang dừng ở bước caption chờ chủ shop: thanh nổi trên cùng, nút Tiếp / Hủy
+async function waitBarLoad(){
+  try { const r = await api('/api/browser/waiting'); const bar = $('#waitBar');
+    bar.innerHTML = (r.items || []).map(w => `<div class="waitItem"><b>⏸ Đã nhập xong caption - chờ bạn thao tác tiếp</b><div class="small" style="margin-top:2px">${esc(w.page || '')} · bài ${esc(w.code || '')} · từ ${dmy(w.since)}</div><div class="small" style="margin-top:4px">${esc(w.message || '')}</div><div class="row"><button class="btn-primary" data-wait="next" data-job="${esc(w.job)}">Tiếp (tool bấm Tiếp + Đăng)</button><button class="btn-secondary" data-wait="cancel" data-job="${esc(w.job)}">Hủy bài này</button></div></div>`).join('');
+  } catch(e){}
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-wait]'); if(!b) return;
+  if(b.dataset.wait === 'cancel' && !confirm('Dừng bài này? Bài sẽ không đăng (kể cả qua API).')) return;
+  b.disabled = true;
+  try { const r = await api('/api/browser/waiting', {method:'POST', body: JSON.stringify({job: b.dataset.job, action: b.dataset.wait})}); toast(r.message); }
+  catch(err){ toast(err.message); }
+  setTimeout(waitBarLoad, 1500);
+});
+setInterval(waitBarLoad, 3000); waitBarLoad();
 $('#pmBrRecheck').onclick = e => busy(e.target, async () => {
   const m = $('#pmBrActMsg'); m.innerHTML = '<span class="muted">Đang mở Facebook bằng hồ sơ của via để kiểm tra (chỉ xem, không bấm gì)...</span>';
   try { const r = await api('/api/browser/check', {method:'POST', body: JSON.stringify({page: pmFolder, online: true})});
@@ -1015,7 +1086,7 @@ $('#pmSave').onclick = e => busy(e.target, async () => {
   const slots = [$('#pmS1').checked && 1, $('#pmS2').checked && 2].filter(Boolean);
   const p = pagesData.find(x => x.drive_folder === pmFolder);
   if(p.enabled !== false && !slots.length){ toast('Page đang bật phải có ít nhất 1 buổi.'); return; }
-  await api('/api/pages/update', {method:'POST', body: JSON.stringify({drive_folder: pmFolder, page_id: $('#pmId').value, slots, botcake_enabled: $('#pmBc').checked, botcake_auto: $('#pmBcAuto').checked, comment_reply: $('#pmCr').checked, browser_cart: $('#pmBr').checked, browser_banner_fail: $('#pmBrFail').value})});
+  await api('/api/pages/update', {method:'POST', body: JSON.stringify({drive_folder: pmFolder, page_id: $('#pmId').value, slots, botcake_enabled: $('#pmBc').checked, botcake_auto: $('#pmBcAuto').checked, comment_reply: $('#pmCr').checked, browser_cart: $('#pmBr').checked, browser_banner_fail: $('#pmBrFail').value, browser_mode: $('#pmBrMode').value, browser_stop_caption: $('#pmBrStop').checked})});
   if($('#pmCr').checked && p.comment_reply !== true){   // vừa bật: báo ngay nếu token thiếu quyền
     const ck = await api('/api/comment-reply/check', {method:'POST', body: JSON.stringify({page: pmFolder})}).catch(e => ({ok:false, message:e.message}));
     if(!ck.ok || !ck.checked) dlg(`<h2>Trả lời bình luận - ${esc(p.page_name)}</h2><p class="small" style="color:var(${ck.ok?'--sub':'--red'})">${esc(ck.message)}</p>`, [{label:'Đóng'}]);

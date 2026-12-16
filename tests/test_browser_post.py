@@ -32,7 +32,8 @@ MAIN = "https://shopee.vn/product/1/2"
 
 
 def _pat(x):
-    return x.pattern if isinstance(x, re.Pattern) else str(x)
+    p = x.pattern if isinstance(x, re.Pattern) else str(x)
+    return p.replace("\\s+", " ").replace("\\ ", " ")
 
 
 class Loc:
@@ -188,6 +189,16 @@ class Page:
 
     def screenshot(self, path):
         Path(path).write_bytes(b"png")
+
+    def is_closed(self):
+        return bool(FB.get("closed"))
+
+    def wait_for_timeout(self, ms):
+        import threading as _t
+        _t.Event().wait(0.02)
+
+    def bring_to_front(self):
+        LOG.append(("front",))
 
     def inner_text(self, sel):
         return "Facebook yêu cầu xác minh danh tính" if FB.get("checkpoint") else "Tạo thước phim"
@@ -378,7 +389,7 @@ def _res(**k):
 def test_4_publisher_browser_caption_has_main_link_and_banner_marked():
     bp_post = bp.post_reel
 
-    def fake(job, page, clip, cap, s, on_submit=None, main_link="", link_name="", on_banner_fail="post"):
+    def fake(job, page, clip, cap, s, on_submit=None, main_link="", link_name="", on_banner_fail="post", **k):
         SEEN.update(cap=cap, main_link=main_link, link_name=link_name, on_fail=on_banner_fail)
         on_submit(); REELS[0] = ["r_new", "r_old"]
         return _res()

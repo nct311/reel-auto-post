@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import botcake_push, browser_post, cart_comment, comment_reply, video_check
+from . import botcake_push, browser_post, browser_tpl, cart_comment, comment_reply, video_check
 from . import config as cfg
 from . import caption as caption_mod
 from . import db
@@ -56,6 +56,8 @@ CART_API_TEXT = ("Giỏ hàng: Reel đăng qua API nên không gắn được gi
 CART_BROWSER = "CART_BROWSER_CHOSEN"   # đăng qua trình duyệt, tool đã bấm chọn gợi ý giỏ hàng trước khi Đăng
 CART_FALLBACK = "CART_FALLBACK"         # "CART_FALLBACK:<mã>" - trình duyệt không được, đã đăng qua API (không giỏ)
 BANNER_FAIL = "BANNER_FAIL"             # "BANNER_FAIL:<mã>" - đã đăng qua trình duyệt nhưng CHƯA gắn được biểu ngữ
+CART_TPL = "CART_TEMPLATE"              # đăng theo mẫu thao tác của Page: tool làm đủ các bước Tùy chỉnh / link / Lưu đã ghi
+CART_MANUAL = "CART_MANUAL"             # "CART_MANUAL:seen|unseen" - dừng ở bước caption, chủ shop tự gắn biểu ngữ
 
 
 def cart_info(job: dict[str, Any]) -> dict[str, str]:
@@ -69,6 +71,16 @@ def cart_info(job: dict[str, Any]) -> dict[str, str]:
                                             "Shopee chính, thấy dấu tích xanh và bấm Lưu trước khi Đăng; ảnh từng bước trong "
                                             "logs/browser_shots). Nhãn hoa hồng do Facebook xét - mở Reel bằng tài khoản khách "
                                             "để chắc chắn."}
+    if cs == CART_TPL:
+        return {"state": "browser", "text": f"Biểu ngữ sản phẩm: tool làm đủ các bước theo mẫu thao tác của Page (Tùy chỉnh, "
+                                            f"link Shopee chính, tên \"{name}\", Lưu) trước khi Đăng - ảnh từng bước trong "
+                                            "logs/browser_shots. Mở Reel bằng tài khoản khách để chắc chắn."}
+    if cs.startswith(CART_MANUAL):
+        seen = cs.endswith(":seen")
+        return {"state": "manual", "text": "Biểu ngữ sản phẩm: dừng ở bước caption, bạn tự gắn trên cửa sổ Facebook (tool "
+                                           "không tự bấm Tùy chỉnh / đổi tên) - " + (
+                    f"tool thấy chữ \"{name}\" trên khung đăng trước khi Đăng." if seen else
+                    f"tool KHÔNG thấy chữ \"{name}\" trên khung đăng trước khi Đăng, mở Reel kiểm tra biểu ngữ.")}
     if cs.startswith(BANNER_FAIL):
         code = cs.split(":", 1)[1] if ":" in cs else ""
         return {"state": "fallback", "code": code,
@@ -541,7 +553,16 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
     base = caption_mod.strip_link(cap).split("\n")
     cap = "\n".join(base[:1] + ([main_link] if main_link else []) + base[1:])
     on_fail = "stop" if page.get("browser_banner_fail") == "stop" else "post"
-    _set(job, POSTING, step="BROWSER", msg="Đăng qua trình duyệt (gắn biểu ngữ sản phẩm)")
+    mode = "template" if page.get("browser_mode") == "template" else "auto"
+    tpl = browser_tpl.get(job["page_folder"]) if mode == "template" else None
+    stop_cap = bool(page.get("browser_stop_caption", mode == "template"))
+    if tpl:
+        how = (f"theo mẫu thao tác của Page ({len(tpl['steps'])} bước, lưu lúc {tpl.get('saved_at', '')[:16]})"
+               + (" - dừng ở bước caption chờ bạn thao tác tiếp" if stop_cap else ""))
+    else:
+        how = ("tool tự tìm nút theo chữ" + (" (Page chọn đăng theo mẫu nhưng chưa có mẫu thao tác)" if mode == "template" else "")
+               + (" - dừng ở bước caption chờ bạn thao tác tiếp" if stop_cap else ""))
+    _set(job, POSTING, step="BROWSER", msg=f"Đăng qua trình duyệt {how}")
     try:
         before: set[str] | None = set(meta.page_reel_ids(page_id, token, version, timeout, limit=25))
     except meta.GraphError:
@@ -550,8 +571,19 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
     def submitted() -> None:
         _set(job, POSTING, step="BROWSER_SUBMITTED", msg="Đã bấm Đăng trên Facebook (trình duyệt) - chờ xác nhận")
 
+    def waiting() -> None:
+        _set(job, POSTING, step="BROWSER_WAIT_USER",
+             msg=f"{browser_post.WAIT_MSG}: tool đã tải clip và dán caption có link Shopee chính, đưa cửa sổ Facebook ra "
+                 "trước. Tự bấm Tùy chỉnh, nhập link chính, đổi tên, Lưu rồi bấm Tiếp trong tool (hoặc Hủy).")
+
     r = browser_post.post_reel(job, page, clip_file, cap, s, on_submit=submitted, main_link=main_link,
-                               link_name=str(s.get("browser_link_name") or browser_post.LINK_NAME), on_banner_fail=on_fail)
+                               link_name=str(s.get("browser_link_name") or browser_post.LINK_NAME), on_banner_fail=on_fail,
+                               tpl=tpl, stop_caption=stop_cap, on_wait=waiting)
+    if not r["submitted"] and r["code"] in (browser_post.USER_CANCEL, browser_post.WAIT_TIMEOUT):
+        log.warning("BROWSER_WAIT_USER_STOP job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
+        return _set(job, HELD, error_code=r["code"],
+                    error_message=f"Dừng ở bước caption chờ bạn thao tác tiếp: {r['message']}. Bài này KHÔNG đăng "
+                                  "(cả qua API). Bấm Đăng lại để làm lại.")
     if not r["submitted"]:
         # Dừng phần trình duyệt TRƯỚC khi bấm Đăng (không thấy Tùy chỉnh / link không tích xanh / chưa đăng nhập /
         # Facebook bắt kiểm tra tài khoản ...): theo cài đặt Page -> đăng qua API thay thế (mặc định) hoặc dừng hẳn.
@@ -576,7 +608,13 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
                                                     "đăng qua API thay thế (không có biểu ngữ sản phẩm)")
         log.warning("BROWSER_FALLBACK_API job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
         return None
-    cs = CART_BROWSER if r["banner"] else f"{BANNER_FAIL}:{r.get('banner_code') or 'UNKNOWN'}"
+    if r.get("manual"):
+        cs = f"{CART_MANUAL}:{'seen' if r.get('manual_seen') else 'unseen'}"
+        db.add_event(job["id"], POSTING, "BROWSER", "Bạn bấm Tiếp trong tool - tool bấm Tiếp và Đăng (biểu ngữ do bạn tự gắn)")
+    elif r["banner"]:
+        cs = CART_TPL if r.get("mode") == "template" else CART_BROWSER
+    else:
+        cs = f"{BANNER_FAIL}:{r.get('banner_code') or 'UNKNOWN'}"
     vid = _find_new_reel(page_id, token, version, timeout, before, s)
     db.update_job(job["id"], cart_status=cs)
     job["cart_status"] = cs

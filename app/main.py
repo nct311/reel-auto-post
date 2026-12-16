@@ -126,6 +126,10 @@ def update_page(body: dict[str, Any] = Body(...)):
     for key in ("enabled", "botcake_enabled", "botcake_auto", "comment_reply", "browser_cart"):
         if key in body:
             page[key] = bool(body[key])
+    if "browser_mode" in body:          # "auto" (tool tự tìm nút) | "template" (theo mẫu thao tác của Page)
+        page["browser_mode"] = "template" if body["browser_mode"] == "template" else "auto"
+    if "browser_stop_caption" in body:  # dừng ở bước caption để chủ shop tự gắn biểu ngữ
+        page["browser_stop_caption"] = bool(body["browser_stop_caption"])
     if "browser_banner_fail" in body:   # khi chưa gắn được biểu ngữ sản phẩm: "post" (mặc định) | "stop"
         page["browser_banner_fail"] = "stop" if body["browser_banner_fail"] == "stop" else "post"
     if "slots" in body:
@@ -450,6 +454,77 @@ def browser_check(body: dict[str, Any] = Body(...)):
     from . import browser_post
     via = _browser_via(body)
     return {**browser_post.check_session(via["id"], online=bool(body.get("online"))), "via": via["name"]}
+
+
+def _page_of(folder: str) -> dict[str, Any]:
+    page = next((p for p in cfg.load_pages() if p["drive_folder"] == folder), None)
+    if not page:
+        raise HTTPException(404, "Không tìm thấy Page.")
+    return page
+
+
+@app.get("/api/browser/template")
+def browser_template(page: str = ""):
+    from . import browser_tpl
+    _page_of(page)
+    return browser_tpl.record_status(page)
+
+
+@app.post("/api/browser/template/record")
+def browser_template_record(body: dict[str, Any] = Body(...)):
+    """Mở khung đăng Reel của Page bằng hồ sơ của via, chủ shop tự thao tác mẫu 1 lần, tool ghi lại các bước."""
+    from . import browser_tpl
+    page = _page_of(str(body.get("page") or ""))
+    via = _browser_via(body)
+    return browser_tpl.start_record(page["drive_folder"], page, via["id"])
+
+
+@app.post("/api/browser/template/save")
+def browser_template_save(body: dict[str, Any] = Body(...)):
+    """Lưu mẫu thao tác và đóng cửa sổ. Page chuyển sang đăng theo mẫu, bật Dừng ở bước caption (mặc định)."""
+    from . import browser_tpl
+    folder = str(body.get("page") or "")
+    _page_of(folder)
+    r = browser_tpl.stop_record(folder, save_it=True)
+    if r.get("ok") and r.get("template", {}).get("has"):
+        pages = cfg.load_pages()
+        for p in pages:
+            if p["drive_folder"] == folder:
+                p["browser_mode"] = "template"
+                p.setdefault("browser_stop_caption", True)
+        cfg.save_pages(pages)
+    return r
+
+
+@app.post("/api/browser/template/cancel")
+def browser_template_cancel(body: dict[str, Any] = Body(...)):
+    from . import browser_tpl
+    return browser_tpl.stop_record(str(body.get("page") or ""), save_it=False)
+
+
+@app.post("/api/browser/template/delete")
+def browser_template_delete(body: dict[str, Any] = Body(...)):
+    from . import browser_tpl
+    folder = str(body.get("page") or "")
+    _page_of(folder)
+    browser_tpl.delete(folder)
+    log.info("BROWSER_TPL_DELETED page=%s", folder)
+    return {"ok": True, **browser_tpl.record_status(folder)}
+
+
+@app.get("/api/browser/waiting")
+def browser_waiting():
+    """Bài đang dừng ở bước caption chờ chủ shop thao tác tiếp trên cửa sổ Facebook."""
+    from . import browser_post
+    return {"items": browser_post.waiting_list()}
+
+
+@app.post("/api/browser/waiting")
+def browser_waiting_answer(body: dict[str, Any] = Body(...)):
+    """Tiếp: tool bấm Tiếp + Đăng. Hủy: dừng bài đó (không đăng, kể cả qua API)."""
+    from . import browser_post
+    action = "next" if body.get("action") == "next" else "cancel"
+    return browser_post.answer_wait(str(body.get("job") or ""), action)
 
 
 @app.post("/api/browser/logout")

@@ -380,9 +380,11 @@ def test_no_invented_pin_or_browser_automation():
     assert not re.search(r"is_pinned\s*[\"']?\s*[:=]\s*[\"']?true|/pin\b|pin_comment", src, re.I)
     # 12/12/2026 chủ shop chọn đăng Reel qua trình duyệt để có giỏ hàng: CHỈ browser_post.py được dùng playwright,
     # và file đó không đụng Botcake / ghim comment (vẫn cấm giả lập trình duyệt cho Botcake).
-    others = "\n".join(p.read_text(encoding="utf-8") for p in Path("app").glob("*.py") if p.name != "browser_post.py")
+    # 16/12/2026: mẫu thao tác theo Page (browser_tpl.py) dùng chung trình duyệt đó - cùng luật.
+    others = "\n".join(p.read_text(encoding="utf-8") for p in Path("app").glob("*.py")
+                       if p.name not in ("browser_post.py", "browser_tpl.py"))
     assert not re.search(r"selenium|playwright|pyppeteer|webdriver", others.replace("browser_post.", ""), re.I)
-    bsrc = Path("app/browser_post.py").read_text(encoding="utf-8")
+    bsrc = Path("app/browser_post.py").read_text(encoding="utf-8") + Path("app/browser_tpl.py").read_text(encoding="utf-8")
     assert not re.search(r"botcake|selenium|pyppeteer|webdriver|pin_comment", bsrc, re.I)
     assert "/video_reels" in src and "upload_phase" in src
 
