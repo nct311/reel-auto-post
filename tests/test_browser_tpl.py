@@ -82,7 +82,9 @@ def test_4_missing_step_stops_and_names_it():
     _start(); FB["affil"] = False        # Facebook không hiện Tùy chỉnh
     old = bp._wait_for
     r = bp.post_reel(JOB, PAGE, "clip.mp4", CAP, S, main_link=MAIN, tpl=_tpl(), stop_caption=False)
-    assert not r["submitted"] and r["code"] == bp.TPL_STEP and "mẫu bước 3/7" in r["message"] and "Tùy chỉnh" in r["message"]
+    # 16/12/2026: Facebook không hiện dòng tùy chỉnh = không nhận diện link (NO_AFFIL), KHÔNG phải mẫu hỏng
+    assert not r["submitted"] and r["code"] == bp.NO_AFFIL and "mẫu bước 3/7" in r["message"], r
+    assert "Bạn đang chia sẻ liên kết tiếp thị" in r["message"]
     assert ("click", "post") not in LOG and r.get("shot", "").endswith("_loi.png")
     assert bp._wait_for is old
 
@@ -175,7 +177,7 @@ def test_7_history_and_cart_after_manual_post():
 def test_8_ui_and_endpoints():
     html = Path("app/static/index.html").read_text(encoding="utf-8")
     for x in ('id="pmTplRec"', "Mở cửa sổ Facebook và thao tác mẫu", 'id="pmTplSave"', "Làm lại thao tác mẫu",
-              'id="pmBrStop"', "Dừng ở bước caption để tôi thao tác tiếp", 'id="pmBrMode"', 'id="waitBar"',
+              'id="pmBrStop"', "Luôn dừng ở bước caption để tôi thao tác tiếp", 'id="pmBrMode"', 'id="waitBar"',
               "Đã nhập xong caption - chờ bạn thao tác tiếp", 'data-wait="next"', 'data-wait="cancel"',
               "browser_stop_caption: $('#pmBrStop').checked"):
         assert x in html, x

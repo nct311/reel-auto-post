@@ -25,7 +25,7 @@ PAGE = {"drive_folder": "16. Her Daily look", "page_name": "Her Daily look", "pa
 bp.via_for_page = lambda page: {"id": "v1", "name": "Via 1"}
 bp._wait_for = lambda fn, seconds, step=1.0: fn()          # không chờ thật
 bp.time.sleep = lambda *_: None
-S = {**cfg.DEFAULT_SETTINGS, "dry_run": False}
+S = {**cfg.DEFAULT_SETTINGS, "dry_run": False, "browser_entry": "business"}   # giả lập khung đăng business (cách cũ)
 FB = {}
 LOG = []
 MAIN = "https://shopee.vn/product/1/2"
@@ -398,7 +398,7 @@ def test_4_publisher_browser_caption_has_main_link_and_banner_marked():
         j = _job("p1")
         pub._browser_try(j, PAGE, "clip.mp4", j["caption"], S, "tok", "v27.0", 30)
         assert AFTER == ["r_new"]
-        assert SEEN["main_link"] == MAIN and SEEN["cap"].split("\n")[1] == MAIN       # caption trình duyệt CÓ link chính
+        assert SEEN["main_link"] == MAIN and SEEN["cap"].split("\n")[1] == "Link mua giảm 20%: " + MAIN   # dòng 2 = link chính
         assert SEEN["link_name"] == "Link giảm 20%" and SEEN["on_fail"] == "post"      # mặc định vẫn đăng
         j = db.get_job("p1")
         info = pub.cart_info(j)
@@ -594,9 +594,9 @@ def test_11_new_composer_found_by_visible_text():
 def test_11b_missing_element_names_step_and_keeps_screenshot():
     """Không thấy nút: dừng phần trình duyệt, KHÔNG bấm Đăng, nói rõ bước + nút không thấy, có ảnh chụp khung đăng."""
     for flags, code, step in (({"no_add_btn": True}, bp.UI_CHANGED, "bước mở khung đăng Reel"),
-                              ({"no_custom": True}, bp.NO_AFFIL, "không hiện nút \"Tùy chỉnh\" bên trái"),
-                              ({"custom_right": True}, bp.NO_AFFIL, "không hiện nút \"Tùy chỉnh\" bên trái"),
-                              ({"affil": False}, bp.NO_AFFIL, "đã dán link vào caption")):
+                              ({"no_custom": True}, bp.NO_AFFIL, "không thấy nút \"Tùy chỉnh\" ở dòng đó"),
+                              ({"custom_right": True}, bp.NO_AFFIL, "không thấy nút \"Tùy chỉnh\" ở dòng đó"),
+                              ({"affil": False}, bp.NO_AFFIL, "không hiện dòng \"Bạn đang chia sẻ liên kết tiếp thị?")):
         FB.clear(); _logged(); FB.update({"logged_in": True, "affil": True, "new_ui": True, **flags}); LOG.clear()
         r = bp.post_reel(JOB, PAGE, "clip.mp4", CAP, S, main_link=MAIN)
         assert not r["submitted"] and not r["banner"] and r["code"] == code, (flags, r)
@@ -607,9 +607,11 @@ def test_11b_missing_element_names_step_and_keeps_screenshot():
 def test_11c_history_names_step_and_screenshot_then_api():
     FB.clear(); _logged(); FB.update(logged_in=True, affil=True, new_ui=True, no_custom=True); LOG.clear()
     j = _job("p11")
-    assert pub._browser_try(j, PAGE, "clip.mp4", j["caption"], S, "tok", "v27.0", 30) is None   # -> API thay thế
+    # chưa có mẫu thì lần đầu dừng ở caption; ở đây Page tắt dừng -> tool tự tìm nút (đường tự động)
+    pg_ = {**PAGE, "browser_mode": "template", "browser_stop_caption": False}
+    assert pub._browser_try(j, pg_, "clip.mp4", j["caption"], S, "tok", "v27.0", 30) is None   # -> API thay thế
     ev = " | ".join(e["message"] for e in db.job_events("p11"))
-    assert "đã dán link" in ev and "không nhận diện" in ev and "không hiện nút \"Tùy chỉnh\" bên trái" in ev and "_loi.png" in ev, ev
+    assert "đã dán link" in ev and "không nhận diện" in ev and "\"Tùy chỉnh\" ở dòng đó" in ev and "_loi.png" in ev, ev
     assert "đăng qua API thay thế" in ev
     info = pub.cart_info(db.get_job("p11"))
     assert info["state"] == "fallback" and "CHƯA gắn" in info["text"]

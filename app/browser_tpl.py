@@ -221,6 +221,64 @@ def summary(folder: str) -> dict[str, Any]:
             "missing": check(t["steps"])}
 
 
+# ---------- mẫu chung tự lưu từ lần chạy thành công đầu tiên (16/12/2026, chủ shop chốt) ----------
+# Lần đăng qua trình duyệt đầu tiên thành công (tool tự tìm nút) được lưu làm mẫu CHUNG cho mọi Page: chỉ thứ tự
+# các bước + chữ / nhãn của nút và ô. Caption / link / tên liên kết là chỗ trống - mỗi Page điền đúng của Page đó.
+SHARED = "_shared"
+REQUIRED = ("upload", "caption", "custom", "{main_link}", "{link_name}", "save", "submit")
+
+
+def learned_ok(steps: list[dict[str, Any]]) -> bool:
+    """Đủ các bước của 1 lần đăng hoàn chỉnh (tải clip, caption, Tùy chỉnh, URL, tên, Lưu, Đăng)."""
+    from . import browser_post as bp
+    have = set()
+    for x in steps:
+        n = _name(x)
+        if x["kind"] in ("upload", "caption"):
+            have.add(x["kind"])
+        if x["kind"] == "click" and bp.CUSTOM_RE.search(n):
+            have.add("custom")
+        if x["kind"] == "click" and bp.SAVE_RE.search(n):
+            have.add("save")
+        if x.get("submit"):
+            have.add("submit")
+        if x["kind"] == "fill" and x.get("value") in ("{main_link}", "{link_name}"):
+            have.add(x["value"])
+    return all(k in have for k in REQUIRED)
+
+
+def shared() -> dict[str, Any] | None:
+    return get(SHARED)
+
+
+def shared_usable() -> dict[str, Any] | None:
+    t = shared()
+    return t if t and not t.get("broken") else None
+
+
+def save_shared(steps: list[dict[str, Any]], page_name: str, via_id: str = "") -> dict[str, Any]:
+    t = {"steps": steps, "saved_at": db.now_iso(), "via": via_id, "page": page_name, "source": "first_success"}
+    db.set_state(KEY.format(folder=SHARED), json.dumps(t, ensure_ascii=False))
+    return t
+
+
+def mark_broken(at: str, page_name: str) -> None:
+    """Mẫu chung không chạy được (Facebook đổi giao diện): ghi bước hỏng; lần chạy thành công tiếp theo thay mẫu."""
+    t = shared()
+    if not t:
+        return
+    t["broken"] = {"at": at, "page": page_name, "time": db.now_iso()}
+    db.set_state(KEY.format(folder=SHARED), json.dumps(t, ensure_ascii=False))
+
+
+def shared_summary() -> dict[str, Any]:
+    t = shared()
+    if not t:
+        return {"has": False}
+    return {"has": True, "saved_at": t.get("saved_at", ""), "page": t.get("page", ""),
+            "steps": [describe(x) for x in t["steps"]], "broken": t.get("broken") or None}
+
+
 _rec: dict[str, dict[str, Any]] = {}
 
 
@@ -229,7 +287,7 @@ def record_status(folder: str) -> dict[str, Any]:
     link_name = str(cfg.load_settings().get("browser_link_name") or "Link giảm 20%")
     steps = compile_steps(list(st.get("events") or []), link_name)
     return {"open": bool(st.get("open")), "message": st.get("message", ""), "steps": [describe(s) for s in steps],
-            "missing": check(steps) if steps else [], "template": summary(folder)}
+            "missing": check(steps) if steps else [], "template": summary(folder), "shared": shared_summary()}
 
 
 def start_record(folder: str, page: dict[str, Any], via_id: str, wait_sec: float = 45) -> dict[str, Any]:
@@ -270,11 +328,12 @@ def start_record(folder: str, page: dict[str, Any], via_id: str, wait_sec: float
                             extra.close()
                         except Exception:
                             pass
-                    url = str(cfg.load_settings().get("browser_reel_url") or bp.DEFAULT_URL).format(
-                        page_id=page.get("page_id") or "")
+                    _s = cfg.load_settings()
+                    url = (str(_s.get("browser_reel_url") or bp.DEFAULT_URL).format(page_id=page.get("page_id") or "")
+                           if _s.get("browser_entry", "facebook") == "business" else bp.FB_REEL_CREATE)
                     res.update(ok=True, open=True, message="Đã mở khung đăng Reel của Page - tự thao tác mẫu 1 lần trong "
                                                            "cửa sổ đó, tool đang ghi lại từng bước.")
-                    st["message"] = ("Đang ghi thao tác mẫu: Thêm video, dán caption có link Shopee chính, chờ Facebook "
+                    st["message"] = ("Đang ghi thao tác mẫu (nếu cửa sổ chưa ở tư cách Page thì tự chuyển sang Page trước): Thêm video, dán caption có link Shopee chính, chờ Facebook "
                                      "hiện Tùy chỉnh bên trái, Tùy chỉnh, URL, Tên liên kết, Lưu, Tiếp, Đăng. Xong bấm "
                                      "\"Lưu mẫu\" trong tool.")
                     ready.set()
@@ -372,6 +431,10 @@ def locate(pg: Any, st: dict[str, Any]) -> Any | None:
                 "input:not([type=hidden]):not([type=file]), textarea, [contenteditable=true]")]
         if st["kind"] == "caption" and not lab and not ph:
             ways += [lambda: bp._caption_box(pg)]
+        if st.get("value") == "{main_link}":     # dự phòng: ô đầu tiên trong cửa sổ Thêm liên kết sản phẩm là ô URL
+            ways += [lambda: bp._textboxes(scope)[0] if bp._textboxes(scope) else scope.locator("x-none")]
+        if st.get("value") == "{link_name}":     # dự phòng: ô thứ 2 là ô Tên liên kết
+            ways += [lambda: bp._textboxes(scope)[1] if len(bp._textboxes(scope)) > 1 else scope.locator("x-none")]
     elif bp.CUSTOM_RE.search(_name(st)):
         # Tùy chỉnh: chỉ nút Facebook hiện bên trái khung đăng sau khi nhận diện link - không lấy nút ở chỗ khác
         ways += [lambda: bp._custom_left(pg, bp._caption_box(pg))]

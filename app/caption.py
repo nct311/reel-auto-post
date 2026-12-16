@@ -112,6 +112,33 @@ def strip_link(text: str) -> str:
     return "\n".join(ln for ln in (text or "").split("\n") if not ln.startswith(LINK_LABEL + ":"))
 
 
+def set_lines(doc: LinkDoc) -> list[str]:
+    """Các Set dạng ❤️Set 1: / 👉 tên sản phẩm: link (giống comment / ảnh mẫu của chủ shop 16/12/2026)."""
+    out: list[str] = []
+    for st in doc.sets:
+        if not st.links:
+            continue
+        out.append(f"❤️Set {st.set_no}:")
+        out += [f"👉 {lk.product_name}: {lk.url}" if lk.product_name else f"👉 {lk.url}" for lk in st.links]
+    return out
+
+
+def post_caption(text: str, link: str, doc: LinkDoc | None = None, with_sets: bool = False) -> str:
+    """Caption lúc đăng (16/12/2026, chủ shop chốt - cả API và trình duyệt): dòng 1 caption chính, dòng 2
+    "Link mua giảm 20%: <link chính>" (ngay sau caption chính, trước hashtag, không để cuối), rồi phần còn lại.
+    Caption chỉ có 1 link Shopee (link chính); đủ Set link nằm ở comment đầu tiên + Botcake. with_sets chỉ để
+    dự phòng, publisher KHÔNG dùng (chủ shop chốt 16/12/2026: không dán link Set vào caption).
+    Link chính đứng đầu tiên trong caption -> Facebook lấy đúng link chính cho biểu ngữ sản phẩm."""
+    lines = strip_link(text).split("\n")
+    head, rest = lines[:1], lines[1:]
+    mid = [link_line(link)] if link else []
+    sets = set_lines(doc) if (with_sets and doc is not None) else []
+    if sets:
+        mid += sets
+        rest = [ln for ln in rest if ln.strip() != POINTER]
+    return "\n".join(head + mid + rest)
+
+
 def link_second(text: str) -> str:
     """Caption: bảo đảm dòng "Link mua giảm 20%: ..." là dòng 2 (bài cũ để dòng này ở đầu / ở cuối)."""
     lines = (text or "").split("\n")

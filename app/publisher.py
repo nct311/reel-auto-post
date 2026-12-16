@@ -72,7 +72,7 @@ def cart_info(job: dict[str, Any]) -> dict[str, str]:
                                             "logs/browser_shots). Nhãn hoa hồng do Facebook xét - mở Reel bằng tài khoản khách "
                                             "để chắc chắn."}
     if cs == CART_TPL:
-        return {"state": "browser", "text": f"Biểu ngữ sản phẩm: tool làm đủ các bước theo mẫu thao tác của Page (Tùy chỉnh, "
+        return {"state": "browser", "text": f"Biểu ngữ sản phẩm: tool làm đủ các bước theo mẫu thao tác (Tùy chỉnh, "
                                             f"link Shopee chính, tên \"{name}\", Lưu) trước khi Đăng - ảnh từng bước trong "
                                             "logs/browser_shots. Mở Reel bằng tài khoản khách để chắc chắn."}
     if cs.startswith(CART_MANUAL):
@@ -504,8 +504,9 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         _check_stop(job)
         # Checkpoint TRƯỚC khi gọi finish: từ đây Reel có thể đã lên Page.
         _set(job, POSTING, step="FINISH_SENT", msg="Gửi finish (đăng Reel)")
-        # 13/12/2026 (chủ shop chốt): caption KHÔNG có link Shopee - link Set nằm ở comment đầu tiên của Page
-        cap = caption_mod.strip_link(job["caption"])
+        # 16/12/2026 (chủ shop chốt): caption CÓ link Shopee chính - dòng "Link mua giảm 20%: <link chính>" ngay sau
+        # caption chính, trước hashtag. Comment đầu tiên vẫn đủ Set link như cũ.
+        cap = caption_mod.post_caption(job["caption"], _main_link(job))
         meta.reels_finish(page_id, st["video_id"], token, version, cap, timeout,
                           ai_label=bool(s.get("ai_label_param", True)))
         _set(job, POSTING, step="FINISHED", msg="finish xong - Meta nhận đăng")
@@ -541,6 +542,12 @@ def _find_new_reel(page_id: str, token: str, version: str, timeout: int, before:
     return None
 
 
+def _main_link(job: dict[str, Any], lk: dict[str, Any] | None = None) -> str:
+    """Link Shopee chính của bài (link dài shopee.vn nếu đã đổi được, không thì link đã dán)."""
+    lk = lk if lk is not None else (db.get_link(job["page_folder"], job["code"]) or {})
+    return str(lk.get("caption_url") or lk.get("url") or "")
+
+
 def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap: str, s: dict[str, Any],
                  token: str, version: str, timeout: int) -> dict[str, Any] | None:
     """None = chưa bấm Đăng trên trình duyệt -> đăng tiếp qua API (Lịch sử ghi rõ không có giỏ + lý do).
@@ -548,19 +555,37 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
     page_id = str(page.get("page_id") or "")
     # Đăng qua trình duyệt (13/12/2026): caption CÓ link Shopee chính (link dài) ở dòng 2 để Facebook hiện dòng
     # "liên kết tiếp thị -> Tùy chỉnh"; đăng qua API thì caption không có link.
-    lk = db.get_link(job["page_folder"], job["code"]) or {}
-    main_link = str(lk.get("caption_url") or lk.get("url") or "")
-    base = caption_mod.strip_link(cap).split("\n")
-    cap = "\n".join(base[:1] + ([main_link] if main_link else []) + base[1:])
+    # 16/12/2026 (chủ shop chốt): caption chỉ 1 link Shopee duy nhất = link chính ("Link mua giảm 20%: <link chính>"
+    # ngay sau caption chính). Đủ Set link chỉ ở comment đầu tiên + Botcake, KHÔNG ở caption. Facebook nhận diện
+    # đúng link chính này -> dòng tùy chỉnh -> Tùy chỉnh -> URL = link chính -> "Link giảm 20%" -> Lưu -> Đăng.
+    main_link = _main_link(job)
+    cap = caption_mod.post_caption(cap, main_link)
     on_fail = "stop" if page.get("browser_banner_fail") == "stop" else "post"
     mode = "template" if page.get("browser_mode") == "template" else "auto"
     tpl = browser_tpl.get(job["page_folder"]) if mode == "template" else None
     stop_cap = bool(page.get("browser_stop_caption", mode == "template"))
-    if tpl:
+    # 16/12/2026: chưa có mẫu riêng -> dùng MẪU CHUNG tự lưu từ lần chạy thành công đầu tiên (dùng cho mọi Page:
+    # chỉ chung thứ tự bước; video / caption / link / via / hồ sơ trình duyệt / token vẫn của đúng Page này)
+    shared = None if tpl else browser_tpl.shared_usable()
+    # Lần chạy đầu tiên (chưa có mẫu dùng được): dừng ở bước caption cho chủ shop tự gắn biểu ngữ, tool ghi lại các
+    # bước đó; thành công -> thành mẫu chung. Từ lần sau: làm theo mẫu, KHÔNG dừng (trừ khi Page bật "dừng").
+    first = not tpl and not shared
+    if mode != "template":
+        stop_cap = True if first else bool(page.get("browser_stop_caption", False))
+    if shared:
+        tpl = shared
+        how = (f"theo mẫu chung ({len(tpl['steps'])} bước, tự lưu từ lần chạy thành công đầu tiên trên Page "
+               f"{tpl.get('page', '')} lúc {tpl.get('saved_at', '')[:16]})"
+               + (" - dừng ở bước caption chờ bạn thao tác tiếp" if stop_cap else ""))
+    elif tpl:
         how = (f"theo mẫu thao tác của Page ({len(tpl['steps'])} bước, lưu lúc {tpl.get('saved_at', '')[:16]})"
                + (" - dừng ở bước caption chờ bạn thao tác tiếp" if stop_cap else ""))
     else:
-        how = ("tool tự tìm nút theo chữ" + (" (Page chọn đăng theo mẫu nhưng chưa có mẫu thao tác)" if mode == "template" else "")
+        old = browser_tpl.shared()
+        how = ("lần chạy đầu tiên" + (" (Page chọn đăng theo mẫu nhưng chưa có mẫu thao tác)" if mode == "template" else "")
+               + (f" (mẫu chung cũ hỏng ở {old['broken'].get('at', '')[:120]})" if old and old.get("broken")
+                  else " (chưa có mẫu chung)")
+               + " - lần chạy thành công này sẽ thành mẫu chung cho mọi Page"
                + (" - dừng ở bước caption chờ bạn thao tác tiếp" if stop_cap else ""))
     _set(job, POSTING, step="BROWSER", msg=f"Đăng qua trình duyệt {how}")
     try:
@@ -578,7 +603,22 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
 
     r = browser_post.post_reel(job, page, clip_file, cap, s, on_submit=submitted, main_link=main_link,
                                link_name=str(s.get("browser_link_name") or browser_post.LINK_NAME), on_banner_fail=on_fail,
-                               tpl=tpl, stop_caption=stop_cap, on_wait=waiting)
+                               tpl=tpl, stop_caption=stop_cap, on_wait=waiting, record_first=first)
+    broke = ""
+    if shared and not r["submitted"] and r["code"] == browser_post.TPL_STEP:
+        # mẫu chung không chạy được (Facebook đổi giao diện): ghi bước hỏng, chỉ dừng bài của Page này;
+        # lần chạy thành công tiếp theo (tool tự tìm nút) thay mẫu cũ
+        browser_tpl.mark_broken(r["message"], str(page.get("page_name") or job["page_folder"]))
+        broke = (f"Mẫu chung (từ Page {shared.get('page', '')}) hỏng: {r['message']}. Đã đánh dấu mẫu hỏng - lần chạy "
+                 "thành công tiếp theo sẽ thành mẫu mới")
+        db.add_event(job["id"], POSTING, "BROWSER", broke)
+        log.warning("BROWSER_SHARED_TPL_BROKEN job=%s page=%s %s", job["id"], job["page_folder"], r["message"][:120])
+    if r["ok"] and r.get("learned") and browser_tpl.learned_ok(r["learned"]) and not browser_tpl.shared_usable():
+        browser_tpl.save_shared(r["learned"], str(page.get("page_name") or job["page_folder"]),
+                                str((browser_post.via_for_page(page) or {}).get("id") or ""))
+        db.add_event(job["id"], POSTING, "BROWSER", f"Đã lưu lần chạy thành công này làm mẫu chung ({len(r['learned'])} "
+                                                    "bước) - các lần đăng sau của mọi Page làm theo đúng thứ tự này")
+        log.info("BROWSER_SHARED_TPL_SAVED job=%s page=%s steps=%d", job["id"], job["page_folder"], len(r["learned"]))
     if not r["submitted"] and r["code"] in (browser_post.USER_CANCEL, browser_post.WAIT_TIMEOUT):
         log.warning("BROWSER_WAIT_USER_STOP job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
         return _set(job, HELD, error_code=r["code"],
@@ -597,7 +637,8 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
         if r.get("shot"):
             why += f". Ảnh chụp khung đăng lúc dừng: {r['shot']}"
         head = ("Không đăng qua trình duyệt vì via chưa đăng nhập / đã đăng xuất Facebook"
-                if r["code"] in (browser_post.NOT_LOGGED_IN, browser_post.CHECKPOINT) else "Chưa gắn được biểu ngữ sản phẩm")
+                if r["code"] in (browser_post.NOT_LOGGED_IN, browser_post.CHECKPOINT) else
+                ("Mẫu chung hỏng - chưa gắn được biểu ngữ sản phẩm" if broke else "Chưa gắn được biểu ngữ sản phẩm"))
         if on_fail == "stop":
             log.warning("BROWSER_STOP_PAGE job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
             return _set(job, HELD, error_code=browser_post.BANNER_STOP if r.get("banner_code") else r["code"],
@@ -613,6 +654,8 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
         db.add_event(job["id"], POSTING, "BROWSER", "Bạn bấm Tiếp trong tool - tool bấm Tiếp và Đăng (biểu ngữ do bạn tự gắn)")
     elif r["banner"]:
         cs = CART_TPL if r.get("mode") == "template" else CART_BROWSER
+        if shared:
+            db.add_event(job["id"], POSTING, "BROWSER", "Đăng theo mẫu chung xong, đã gắn biểu ngữ sản phẩm")
     else:
         cs = f"{BANNER_FAIL}:{r.get('banner_code') or 'UNKNOWN'}"
     vid = _find_new_reel(page_id, token, version, timeout, before, s)

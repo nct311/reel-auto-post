@@ -507,8 +507,12 @@ def browser_template_delete(body: dict[str, Any] = Body(...)):
     from . import browser_tpl
     folder = str(body.get("page") or "")
     _page_of(folder)
-    browser_tpl.delete(folder)
-    log.info("BROWSER_TPL_DELETED page=%s", folder)
+    if body.get("shared"):
+        browser_tpl.delete(browser_tpl.SHARED)
+        log.info("BROWSER_SHARED_TPL_DELETED")
+    else:
+        browser_tpl.delete(folder)
+        log.info("BROWSER_TPL_DELETED page=%s", folder)
     return {"ok": True, **browser_tpl.record_status(folder)}
 
 

@@ -37,6 +37,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # đăng qua trình duyệt để có giỏ hàng (Page tự bật): chờ gợi ý giỏ tối đa N giây, khung đăng Reel của Page
     "browser_cart_wait_sec": 60,
     "browser_reel_url": "https://business.facebook.com/latest/reels_composer/?asset_id={page_id}",
+    "browser_entry": "facebook",         # 16/12/2026: facebook.com > tư cách Page > Tạo thước phim ("business" = cách cũ)
+    "browser_upload_wait_sec": 900,      # chờ video tải lên xong 100% trước khi làm bước tiếp
     "browser_headless": False,
     "browser_link_name": "Link giảm 20%",   # tên hiển thị biểu ngữ sản phẩm (ô Tên liên kết)
     "skip_folders": [".log-tool", ".raw", "1.Ảnh Mẫu", "2.Template",

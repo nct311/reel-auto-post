@@ -229,8 +229,10 @@ def test_7_real_post_sends_cart_comment_once():
         # khởi động lại / đối chiếu lại / đăng lại bài cùng Reel: không đăng comment lần 2
         pub._after_finish(db.get_job(e["job"]["id"]), {**SETTINGS, "dry_run": False}, "tok")
         assert sent["n"] == 1
-        assert "shopee.vn" not in sent["caption"] and "Link mua" not in sent["caption"]   # caption lên FB không có link
-        assert sent["caption"].split("\n")[-1].startswith("#")
+        # 16/12/2026: caption lên FB có link chính ở dòng 2 (sau caption chính, trước hashtag), chỉ 1 lần
+        cl = sent["caption"].split("\n")
+        assert cl[1].startswith("Link mua giảm 20%: ") and "shopee.vn" in cl[1] and sent["caption"].count("Link mua") == 1
+        assert cl[-1].startswith("#") and "shopee.vn" not in cl[-1]
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():
@@ -309,7 +311,10 @@ def test_8_manual_caption_edit_save_and_post_exact():
         pub.publisher.run_due_once()
         job = db.get_job(e["job"]["id"])
         assert job["status"] == pub.POSTED, (job["status"], job["error_message"])
-        assert sent["caption"] == mine_cap, sent["caption"]
+        # 16/12/2026: caption sửa tay vẫn đăng đúng chữ đã sửa, tool chỉ chèn dòng link chính làm dòng 2
+        mc = mine_cap.split("\n")
+        got = sent["caption"].split("\n")
+        assert got[0] == mc[0] and got[1].startswith("Link mua giảm 20%: ") and got[2:] == mc[1:], sent["caption"]
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():

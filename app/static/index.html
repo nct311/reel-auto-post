@@ -381,8 +381,14 @@
             <label class="f" for="pmBrFail" style="margin-top:10px;font-size:13px">Khi đăng qua trình duyệt không được (chưa gắn được biểu ngữ sản phẩm)</label>
             <select id="pmBrFail"><option value="post">Đăng qua API thay thế (không có biểu ngữ), Lịch sử báo lý do - mặc định</option><option value="stop">Dừng hẳn, không đăng bài đó</option></select>
             <label class="f" for="pmBrMode" style="margin-top:12px;font-size:13px">Cách đăng qua trình duyệt</label>
-            <select id="pmBrMode"><option value="auto">Tool tự tìm nút theo chữ (Thêm video, Tùy chỉnh, URL, Tên liên kết, Lưu)</option><option value="template">Theo mẫu thao tác của Page (bạn thao tác mẫu 1 lần, tool làm lại đúng thứ tự đó)</option></select>
-            <label class="pmChk"><input type="checkbox" id="pmBrStop"><span>Dừng ở bước caption để tôi thao tác tiếp: tool tự tải clip và dán caption có link Shopee chính, rồi đưa cửa sổ Facebook ra trước mặt và chờ. Bạn tự bấm Tùy chỉnh, nhập link chính, đổi tên, Lưu, rồi bấm <b>Tiếp</b> trong tool (tool bấm Tiếp + Đăng) hoặc <b>Hủy</b> (dừng bài đó). Ở chế độ này tool không tự bấm Tùy chỉnh hay đổi tên. Trong lúc chờ, các bài khác chờ theo.</span></label>
+            <select id="pmBrMode"><option value="auto">Tự động: theo mẫu chung (lần chạy thành công đầu tiên tự thành mẫu cho mọi Page)</option><option value="template">Theo mẫu thao tác của Page (bạn thao tác mẫu 1 lần, tool làm lại đúng thứ tự đó)</option></select>
+            <label class="pmChk"><input type="checkbox" id="pmBrStop"><span>Luôn dừng ở bước caption để tôi thao tác tiếp (lần chạy đầu tiên khi chưa có mẫu thì luôn dừng, không cần bật): tool tự tải clip và dán caption có link Shopee chính, rồi đưa cửa sổ Facebook ra trước mặt và chờ. Bạn tự bấm Tùy chỉnh, nhập link chính, đổi tên, Lưu, rồi bấm <b>Tiếp</b> trong tool (tool bấm Tiếp + Đăng) hoặc <b>Hủy</b> (dừng bài đó). Ở chế độ này tool không tự bấm Tùy chỉnh hay đổi tên. Trong lúc chờ, các bài khác chờ theo.</span></label>
+            <div id="pmShared" style="margin-top:8px;border:1px solid var(--line2);border-radius:8px;padding:10px">
+              <div style="font-weight:600">Mẫu chung cho mọi Page</div>
+              <div id="pmSharedInfo" class="small muted" style="margin-top:4px"></div>
+              <div class="row" style="margin-top:6px"><button class="btn-secondary hidden" id="pmSharedDel">Xóa mẫu chung (lần chạy thành công tiếp theo thành mẫu mới)</button></div>
+              <div class="small muted" style="margin-top:4px">Lần chạy đầu tiên (chưa có mẫu): tool tải clip, dán caption chỉ 1 link chính, đưa cửa sổ Facebook ra trước và dừng - bạn tự bấm Tùy chỉnh, đổi tên "Link giảm 20%", Lưu, rồi bấm Tiếp trong tool để tool bấm Đăng. Lần đó thành công thì tool tự lưu làm mẫu: đúng thứ tự các bước (Thêm video, caption, Tùy chỉnh, URL, Tên liên kết, Lưu, Tiếp, Đăng). Từ lần sau tool tự làm hết theo mẫu, không dừng. Các lần sau của mọi Page làm đúng theo mẫu đó, nhưng mỗi Page dùng video, caption, link, via, hồ sơ trình duyệt và token của chính Page đó. Mẫu hỏng ở bước nào thì Lịch sử ghi rõ, chỉ bài đó dừng, lần chạy thành công tiếp theo thành mẫu mới.</div>
+            </div>
             <div id="pmTplBox" style="margin-top:8px;border:1px solid var(--line2);border-radius:8px;padding:10px">
               <div style="font-weight:600">Mẫu thao tác của Page</div>
               <div id="pmTplInfo" class="small muted" style="margin-top:4px"></div>
@@ -962,6 +968,11 @@ function pmTplShow(r){
   $('#pmTplRec').textContent = t.has ? 'Làm lại thao tác mẫu' : 'Mở cửa sổ Facebook và thao tác mẫu';
   $('#pmTplRec').classList.toggle('hidden', !!rec); $('#pmTplSave').classList.toggle('hidden', !rec); $('#pmTplCancel').classList.toggle('hidden', !rec);
   $('#pmTplDel').classList.toggle('hidden', !!rec || !t.has);
+  const sh = r.shared || {};
+  $('#pmSharedInfo').innerHTML = !sh.has ? '<span class="badge b-grey">Chưa có mẫu chung</span> Lần đăng qua trình duyệt tiếp theo sẽ dừng ở bước caption cho bạn thao tác; thành công thì thành mẫu.'
+    : (sh.broken ? `<span class="badge b-red">Mẫu chung hỏng</span> ${esc(sh.broken.at || '')} (Page ${esc(sh.broken.page || '')}, ${dmy(sh.broken.time)}). Lần đăng tiếp theo sẽ dừng ở bước caption cho bạn thao tác; thành công thì thay mẫu này.`
+       : `<span class="badge b-green">Đang dùng mẫu chung</span> tự lưu từ Page ${esc(sh.page || '')} lúc ${dmy(sh.saved_at)} - ${sh.steps.length} bước:`) + (sh.has ? list(sh.steps) : '');
+  $('#pmSharedDel').classList.toggle('hidden', !sh.has);
   if(!rec && r.message) $('#pmTplMsg').innerHTML = `<span class="muted">${esc(r.message)}</span>`;
 }
 async function pmTplLoad(){
@@ -981,6 +992,10 @@ $('#pmTplRec').onclick = e => busy(e.target, async () => {
     m.innerHTML = `<span style="color:var(${r.ok ? '--sub' : '--red'})">${r.ok ? '' : '✗ '}${esc(r.message || '')}</span>`;
     if(r.ok) pmTplWatch();
   } catch(err){ m.innerHTML = `<span style="color:var(--red)">✗ ${esc(err.message)}</span>`; }
+});
+$('#pmSharedDel').onclick = e => busy(e.target, async () => {
+  if(!confirm('Xóa mẫu chung? Lần đăng qua trình duyệt thành công tiếp theo sẽ thành mẫu mới.')) return;
+  const r = await api('/api/browser/template/delete', {method:'POST', body: JSON.stringify({page: pmFolder, shared: true})}); pmTplShow(r);
 });
 $('#pmTplSave').onclick = e => busy(e.target, async () => {
   const r = await api('/api/browser/template/save', {method:'POST', body: JSON.stringify({page: pmFolder})});

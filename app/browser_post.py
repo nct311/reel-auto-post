@@ -42,6 +42,10 @@ CHALLENGE_TEXT_RE = re.compile(r"chọn tất cả hình ảnh|select all images
                                r"xác thực 2 yếu tố|xác thực hai yếu tố|two-factor|authentication code|"
                                r"kiểm tra thông báo|check your notifications|phê duyệt đăng nhập|approve (this )?login", re.I)
 DEFAULT_URL = "https://business.facebook.com/latest/reels_composer/?asset_id={page_id}"
+# 16/12/2026 (chủ shop chốt, theo ảnh mẫu): đăng trên facebook.com - via chuyển sang Page rồi mở "Tạo thước phim"
+FB_HOME = "https://www.facebook.com/"
+FB_REEL_CREATE = "https://www.facebook.com/reels/create/"
+SWITCH_RE = re.compile(r"^\s*(Chuyển ngay|Chuyển|Chuyển sang Trang|Switch now|Switch|Switch to Page)\s*$", re.I)
 # 13/12/2026: biểu ngữ sản phẩm (liên kết tiếp thị) - theo đúng chữ chủ shop thấy trên giao diện Facebook.
 # Giao diện chưa kiểm chứng bằng tool -> mỗi bước chụp ảnh; không thấy đúng chữ thì báo lỗi, không bấm bừa.
 AFFIL_RE = re.compile(r"liên kết tiếp thị|tạo biểu ngữ sản phẩm|affiliate link|product banner", re.I)
@@ -53,10 +57,12 @@ VALID_RE = re.compile(r"hợp lệ|đã xác minh|valid|verified", re.I)
 INVALID_RE = re.compile(r"không hợp lệ|không được hỗ trợ|không thể dùng|invalid|not supported", re.I)
 SAVE_RE = re.compile(r"^\s*(Lưu|Save)\s*$", re.I)
 # khung đăng Reel 12/2026: không còn ô chọn file sẵn trên trang - phải bấm "Thêm video" để Facebook mở hộp chọn file
-ADD_VIDEO_RE = re.compile(r"^\s*(Thêm video|Tải video lên|Add video|Upload video)\s*$", re.I)
+ADD_VIDEO_RE = re.compile(r"^\s*(Thêm video|Tải video lên|Add video|Upload video)\b", re.I)
 UPLOAD_MENU_RE = re.compile(r"tải lên từ (máy tính|thiết bị)|upload from (computer|device)|chọn tệp|select file", re.I)
 COMPOSER_RE = re.compile(r"Tạo thước phim|Create reel|File phương tiện|Chi tiết về thước phim", re.I)
-UPLOADING_RE = re.compile(r"đang tải lên|đang xử lý|uploading|processing|\b\d{1,3}\s?%", re.I)
+UPLOADING_RE = re.compile(r"đang tải lên|đang xử lý|uploading|processing", re.I)
+# chữ tiến trình "Đang tải lên 95%" (không lấy số % khác trên trang, vd "Link giảm 20%" trong caption)
+PROGRESS_RE = re.compile(r"(đang tải lên|uploading)\s*:?\s*\d{1,3}\s?%", re.I)
 CAPTION_LABEL_RE = re.compile(r"^\s*(Mô tả|Description)\b", re.I)
 CAPTION_PH_RE = re.compile(r"Cho người xem biết|mô tả thước phim|Describe your reel|Tell viewers", re.I)
 URL_PH_RE = re.compile(r"URL|https?://|Dán liên kết|Nhập liên kết|Paste (a )?link|Enter (a )?link", re.I)
@@ -808,8 +814,8 @@ _PREVIEW_X = "contains(., 'Bình luận') or contains(., 'Comment')"
 def _form_scopes(box: Any, pg: Any) -> list[Any]:
     """Phần bên trái khung đăng Reel (cột nhập: File phương tiện / Chi tiết về thước phim / Mô tả), KHÔNG gồm khung
     xem trước bên phải. Tìm theo chữ của các khối, không theo tọa độ. Dự phòng: khối chứa dòng "liên kết tiếp thị"."""
-    return [box.locator(f"xpath=ancestor::div[.//text()[{_FORM_X}]][not(.//text()[{_PREVIEW_X}])][last()]"),
-            pg.get_by_text(AFFIL_RE).locator(f"xpath=ancestor::div[.//*[{_CUSTOM_X}]][1]")]
+    return [pg.get_by_text(AFFIL_RE).locator(f"xpath=ancestor::div[.//*[{_CUSTOM_X}]][1]"),
+            box.locator(f"xpath=ancestor::div[.//text()[{_FORM_X}]][not(.//text()[{_PREVIEW_X}])][last()]")]
 
 
 def _custom_left(pg: Any, box: Any) -> Any | None:
@@ -875,12 +881,42 @@ def _page_state(pg: Any) -> str:
     return ""
 
 
-def _upload_clip(pg: Any, clip_file: str) -> str:
+_DESC_JS = """e => {
+  const lab = e.getAttribute('aria-label') || (e.labels && e.labels[0] ? e.labels[0].innerText : '');
+  const tag = e.tagName.toLowerCase();
+  const role = e.getAttribute('role') || (tag == 'button' ? 'button' : tag == 'a' ? 'link' :
+               (tag == 'input' || tag == 'textarea' || e.isContentEditable) ? 'textbox' : tag);
+  const box = e.closest('label');
+  return {tag, role, label: (lab || '').trim().slice(0, 80),
+          text: (tag == 'input' || tag == 'textarea' || e.isContentEditable) ? '' : (e.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
+          placeholder: (e.getAttribute('placeholder') || e.getAttribute('aria-placeholder') || '').slice(0, 80),
+          near: box ? (box.innerText || '').trim().split('\\n')[0].slice(0, 40) : ''};
+}"""
+
+
+def _desc(el: Any, kind: str, guess: str = "", **extra: Any) -> dict[str, Any]:
+    """Bước mẫu từ phần tử tool vừa thao tác THÀNH CÔNG: chữ / nhãn / placeholder / vai trò (không tọa độ, không giá trị)."""
+    d: dict[str, Any] = {}
+    try:
+        d = dict(el.evaluate(_DESC_JS) or {})
+    except Exception:
+        d = {}
+    if not (d.get("label") or d.get("text") or d.get("placeholder") or d.get("near")) and guess:
+        d["label" if kind == "fill" else "text"] = guess
+    d = {k: v for k, v in d.items() if v}
+    d["kind"] = kind
+    d.update(extra)
+    return d
+
+
+def _upload_clip(pg: Any, clip_file: str, learn: list[dict[str, Any]] | None = None) -> str:
     """Đưa clip vào khung đăng. Trả '' nếu đã đưa, ngược lại là chỗ không thấy. Không gõ đường dẫn vào hộp thoại
     của Windows: Facebook mở hộp chọn file thì tool nhận hộp đó và giao file trực tiếp."""
+    learn = learn if learn is not None else []
     try:
         if pg.locator("input[type=file]").count():
             pg.locator("input[type=file]").first.set_input_files(clip_file)
+            learn.append({"kind": "upload", "role": "file", "tag": "input"})
             return ""
     except Exception:
         pass
@@ -891,6 +927,7 @@ def _upload_clip(pg: Any, clip_file: str) -> str:
         with pg.expect_file_chooser(timeout=15000) as fc:
             btn.click()
         fc.value.set_files(clip_file)
+        learn.append(_desc(btn, "upload", "Thêm video"))
         return ""
     except Exception:
         pass
@@ -898,6 +935,7 @@ def _upload_clip(pg: Any, clip_file: str) -> str:
     try:   # bấm Thêm video mà Facebook hiện menu / ô chọn file thay vì mở hộp chọn file
         if pg.locator("input[type=file]").count():
             pg.locator("input[type=file]").first.set_input_files(clip_file)
+            learn.append(_desc(btn, "upload", "Thêm video"))
             return ""
     except Exception:
         pass
@@ -905,12 +943,101 @@ def _upload_clip(pg: Any, clip_file: str) -> str:
     if item is None:
         return "hộp chọn file sau khi bấm Thêm video"
     try:
+        learn.append(_desc(btn, "click", "Thêm video"))
         with pg.expect_file_chooser(timeout=15000) as fc:
             item.click()
         fc.value.set_files(clip_file)
+        learn.append(_desc(item, "upload", "Tải lên từ máy tính"))
         return ""
     except Exception:
         return "hộp chọn file sau khi bấm mục tải lên"
+
+
+def _uploading(pg: Any) -> str:
+    """Chữ tiến trình đang hiện (vd "Đang tải lên 95%"), '' nếu không còn tiến trình."""
+    el = _visible(pg.get_by_text(PROGRESS_RE))
+    if el is None:
+        return ""
+    try:
+        return re.sub(r"\s+", " ", el.inner_text() or "").strip()[:40] or "đang tải lên"
+    except Exception:
+        return "đang tải lên"
+
+
+def _wait_uploaded(pg: Any, s: dict[str, Any]) -> str:
+    """Chờ video tải lên xong 100% (hết chữ "Đang tải lên NN%") rồi mới làm bước tiếp. Trả '' nếu xong,
+    ngược lại là chữ tiến trình cuối cùng thấy."""
+    sec = int(s.get("browser_upload_wait_sec", 900))
+    last = [""]
+
+    def done() -> bool:
+        t = _uploading(pg)
+        if t:
+            last[0] = t
+            return False
+        return True
+    return "" if _wait_for(done, sec, 2) else (last[0] or "đang tải lên")
+
+
+def _acting_as(pg: Any, name: str) -> bool:
+    """Via đang dùng Facebook với tư cách Page: ô đăng bài trên trang chủ ghi "<Page> ơi, bạn đang nghĩ gì thế?"."""
+    if not name:
+        return False
+    n = re.escape(name.strip())
+    rx = re.compile(rf"{n}\s*ơi,?\s*bạn đang nghĩ gì|What's on your mind,?\s*{n}", re.I)
+    return _visible(pg.get_by_text(rx)) is not None or _visible(pg.get_by_role("button", name=rx)) is not None
+
+
+def open_fb_composer(pg: Any, page: dict[str, Any], shot: Callable[[Any, str], None]) -> tuple[str, str]:
+    """facebook.com: bảo đảm via đang dùng Facebook với tư cách Page (chưa thì vào Page bấm "Chuyển ngay"), rồi mở
+    khung "Tạo thước phim". Trả ('', '') nếu đã ở khung; ngược lại (trạng thái 'checkpoint'/'login'/'', chi tiết bước)."""
+    name = str(page.get("page_name") or "")
+    pg.goto(FB_HOME, wait_until="domcontentloaded", timeout=90000)
+
+    def home_state() -> str:
+        st = _page_state(pg)
+        if st in ("checkpoint", "login"):
+            return st
+        return "page" if _acting_as(pg, name) else ("fb" if _visible(pg.get_by_role("navigation")) or
+                                                        _visible(pg.get_by_role("main")) else "")
+    st = _wait_for(home_state, 30, 2) or ""
+    if st in ("checkpoint", "login"):
+        return st, ""
+    if st != "page":
+        # chưa ở tư cách Page: vào trang Page, bấm "Chuyển ngay" (như chủ shop tự bấm), rồi về trang chủ kiểm tra lại
+        shot(pg, "chua_o_tu_cach_page")
+        pg.goto(f"https://www.facebook.com/{page.get('page_id') or ''}", wait_until="domcontentloaded", timeout=90000)
+        btn = _wait_for(lambda: _find_button(pg, SWITCH_RE), 20, 2)
+        if btn is None:
+            return "", (f"bước chuyển sang Page: via chưa dùng Facebook với tư cách Page {name} và trên Page không thấy "
+                        "nút \"Chuyển ngay\"")
+        btn.click()
+        _pause()
+        dlg = _wait_for(lambda: _first_visible([lambda: pg.get_by_role("dialog")]), 8, 1)
+        if dlg is not None:
+            ok = _find_button(dlg, SWITCH_RE)
+            if ok is not None:
+                ok.click()
+                _pause()
+        _wait_for(lambda: "switch" not in (pg.url or ""), 20, 2)
+        pg.goto(FB_HOME, wait_until="domcontentloaded", timeout=90000)
+        if not _wait_for(lambda: _acting_as(pg, name), 30, 2):
+            return "", (f"bước chuyển sang Page: đã bấm \"Chuyển ngay\" nhưng trang chủ chưa hiện "
+                        f"\"{name} ơi, bạn đang nghĩ gì thế?\"")
+    shot(pg, "trang_chu_page")
+    pg.goto(FB_REEL_CREATE, wait_until="domcontentloaded", timeout=90000)
+
+    def composer() -> str:
+        st_ = _page_state(pg)
+        if st_ in ("checkpoint", "login"):
+            return st_
+        return "composer" if st_ == "composer" and _visible(pg.get_by_text(COMPOSER_RE)) is not None else ""
+    st = _wait_for(composer, 60, 2) or ""
+    if st in ("checkpoint", "login"):
+        return st, ""
+    if st != "composer":
+        return "", "bước mở khung Tạo thước phim: chờ 60 giây không thấy khung \"Tạo thước phim\" có nút \"Thêm video\""
+    return "", ""
 
 
 def _caption_box(pg: Any) -> Any | None:
@@ -934,7 +1061,7 @@ def _wait_for(fn: Callable[[], Any], seconds: float, step: float = 1.0) -> Any:
 
 
 def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name: str,
-            s: dict[str, Any], box: Any = None) -> tuple[bool, str, str]:
+            s: dict[str, Any], box: Any = None, learn: list[dict[str, Any]] | None = None) -> tuple[bool, str, str]:
     """Gắn biểu ngữ sản phẩm. Trả (ok, mã lỗi, chi tiết "bước ...: không thấy ..."). Mỗi nút / ô tìm theo chữ hiển thị
     bằng nhiều cách, chờ theo giao diện thật; không thấy thì dừng (không bấm mù theo vị trí / thời gian)."""
     if not main_link:
@@ -944,9 +1071,13 @@ def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name
     # chờ Facebook nhận diện link trong caption: giỏ hàng / biểu ngữ sản phẩm nhảy ra, nút Tùy chỉnh hiện bên trái
     btn = _wait_for(lambda: _custom_left(pg, box) if box is not None else None, wait, 2)
     if not btn:
-        return False, NO_AFFIL, (f"bước chờ nút Tùy chỉnh: đã dán link vào caption, chờ {wait} giây Facebook không nhận diện "
-                                 "link / không hiện nút \"Tùy chỉnh\" bên trái khung đăng Reel")
+        line = _visible(pg.get_by_text(AFFIL_RE)) is not None
+        return False, NO_AFFIL, (f"bước chờ dòng tùy chỉnh: đã dán caption có link chính, chờ {wait} giây " + (
+            "thấy dòng \"Bạn đang chia sẻ liên kết tiếp thị?\" nhưng không thấy nút \"Tùy chỉnh\" ở dòng đó" if line else
+            "Facebook không nhận diện link / không hiện dòng \"Bạn đang chia sẻ liên kết tiếp thị? ... Tùy chỉnh\""))
     shot(pg, "thay_nut_tuy_chinh")
+    learn = learn if learn is not None else []
+    learn.append(_desc(btn, "click", "Tùy chỉnh"))
     btn.click()
     _pause()
     dlg = _wait_for(lambda: _find_dialog(pg), 20, 1)
@@ -960,14 +1091,18 @@ def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name
         url_in = boxes[0]                 # ô đầu tiên trong cửa sổ Thêm liên kết sản phẩm là ô URL
     if not url_in:
         return False, BANNER_UI, "bước nhập link: trong cửa sổ Thêm liên kết sản phẩm không thấy ô \"URL\""
-    url_in.fill(main_link)
-    _pause()
-    ok = _wait_for(lambda: "bad" if _visible(dlg.get_by_text(INVALID_RE)) else
-                   (_visible(dlg.get_by_label(VALID_RE)) or _visible(dlg.get_by_role("img", name=VALID_RE))), 30, 1)
+    if not same_link(_value(url_in), main_link):      # Facebook tự điền URL từ caption: đúng link chính thì giữ nguyên
+        url_in.fill(main_link)
+        _pause()
+    ok = _wait_for(lambda: "bad" if _visible(dlg.get_by_text(INVALID_RE)) else _url_tick(dlg, url_in), 30, 1)
     shot(pg, "da_nhap_url")
     if not ok or ok == "bad":
-        return False, LINK_NOT_OK, ("bước nhập link: Facebook báo link không hợp lệ" if ok == "bad"
-                                    else "bước nhập link: chờ 30 giây không thấy dấu tích xanh")
+        return False, LINK_NOT_OK, ("bước kiểm tra URL: Facebook báo link không hợp lệ" if ok == "bad"
+                                    else "bước kiểm tra URL: chờ 30 giây ô URL không có dấu tích xanh")
+    if not same_link(_value(url_in), main_link):
+        return False, LINK_NOT_OK, "bước kiểm tra URL: ô URL không phải link Shopee chính của bài"
+    dname = "Thêm liên kết sản phẩm"
+    learn.append(_desc(url_in, "fill", "URL", dialog=dname, value="{main_link}"))
     name_in = _first_visible([lambda: dlg.get_by_label(NAME_LABEL_RE), lambda: dlg.get_by_role("textbox", name=NAME_LABEL_RE),
                               lambda: dlg.get_by_placeholder(NAME_LABEL_RE)])
     if not name_in:
@@ -976,10 +1111,12 @@ def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name
     if not name_in:
         return False, BANNER_UI, "bước đổi tên: không thấy ô \"Tên liên kết\""
     name_in.fill(link_name)
+    learn.append(_desc(name_in, "fill", "Tên liên kết", dialog=dname, value="{link_name}"))
     _pause()
     save = _find_button(dlg, SAVE_RE)
     if not save or not save.is_enabled():
         return False, BANNER_UI, "bước Lưu: không thấy nút \"Lưu\"" + ("" if not save else " bấm được")
+    learn.append(_desc(save, "click", "Lưu", dialog=dname))
     save.click()
     _pause()
     closed = _wait_for(lambda: _find_dialog(pg) is None, 20, 1)
@@ -987,6 +1124,30 @@ def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name
     if not closed:
         return False, BANNER_UI, "bước Lưu: bấm Lưu nhưng cửa sổ Thêm liên kết sản phẩm không đóng"
     return True, "", ""
+
+
+def same_link(a: str, b: str) -> bool:
+    """So link bỏ khác biệt vụn (http/https, www, dấu / cuối)."""
+    def norm(x: str) -> str:
+        x = (x or "").strip().lower()
+        x = re.sub(r"^https?://(www\.)?", "", x)
+        return x.rstrip("/")
+    return bool(a and b) and norm(a) == norm(b)
+
+
+def _url_tick(dlg: Any, url_in: Any) -> Any | None:
+    """Dấu tích xanh của ô URL: biểu tượng có nhãn hợp lệ, hoặc biểu tượng (svg / ảnh) hiện ngay trong khung ô URL."""
+    hit = _visible(dlg.get_by_label(VALID_RE)) or _visible(dlg.get_by_role("img", name=VALID_RE))
+    if hit is not None:
+        return hit
+    for xp in ("xpath=ancestor::label[1]", "xpath=ancestor::div[.//input][1]"):
+        try:
+            hit = _visible(url_in.locator(xp).locator("svg, img, [role=img]"))
+        except Exception:
+            hit = None
+        if hit is not None:
+            return hit
+    return None
 
 
 def _value(el: Any) -> str:
@@ -1082,11 +1243,39 @@ def _wait_user(ctx: Any, pg: Any, job: dict[str, Any], page: dict[str, Any], s: 
         _waiting.pop(job["id"], None)
 
 
+def _user_banner_steps(events: list[Any], link_name: str) -> list[dict[str, Any]]:
+    """Các bước chủ shop tự làm lúc dừng ở caption: Tùy chỉnh -> URL -> Tên liên kết -> Lưu (bỏ bước tool đã làm:
+    tải clip, caption; dừng trước Tiếp / Đăng vì tool bấm). Facebook tự điền URL (chủ shop không gõ) thì thêm bước
+    kiểm tra ô URL = link chính ngay sau Tùy chỉnh."""
+    from . import browser_tpl as bt
+    steps = bt.compile_steps([e for e in events if isinstance(e, dict)], link_name)
+    out: list[dict[str, Any]] = []
+    for x in steps:
+        n = bt._name(x)
+        if x["kind"] in ("upload", "caption"):
+            continue
+        if x["kind"] == "click" and (NEXT_RE.search(n) or POST_RE.search(n) or x.get("submit")):
+            break
+        out.append({k: v for k, v in x.items() if k != "submit"})
+    ci = next((i for i, x in enumerate(out) if x["kind"] == "click" and CUSTOM_RE.search(bt._name(x))), -1)
+    if ci < 0:
+        return []
+    out = out[ci:]                                   # bắt đầu từ Tùy chỉnh
+    names = [x for x in out if x["kind"] == "fill" and x.get("value") != "{main_link}"]
+    if names:   # ô Tên liên kết: lần sau tool nhập đúng tên cài đặt (mặc định "Link giảm 20%")
+        names[-1]["value"] = "{link_name}"
+        out = [x for x in out if not (x["kind"] == "fill" and x.get("value") not in ("{main_link}", "{link_name}"))]
+    if not any(x.get("value") == "{main_link}" for x in out):
+        out.insert(1, {"kind": "fill", "role": "textbox", "label": "URL", "dialog": "Thêm liên kết sản phẩm",
+                       "value": "{main_link}"})
+    return out
+
+
 def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption: str,
               s: dict[str, Any] | None = None, on_submit: Callable[[], None] | None = None,
               main_link: str = "", link_name: str = LINK_NAME, on_banner_fail: str = "post",
               tpl: dict[str, Any] | None = None, stop_caption: bool = False,
-              on_wait: Callable[[], None] | None = None) -> dict[str, Any]:
+              on_wait: Callable[[], None] | None = None, record_first: bool = False) -> dict[str, Any]:
     """Trả về {"ok", "submitted", "cart", "code", "message", "shots"}.
     submitted=True nghĩa là ĐÃ bấm Đăng (dù xác nhận được hay không) -> publisher không được đăng lại qua API."""
     s = s or cfg.load_settings()
@@ -1145,16 +1334,32 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 if not alive:
                     mark_logged_out(vid, why)
                     return fail(None, NOT_LOGGED_IN, "đã đăng xuất: " + why)
+                rec_events: list[Any] = []
+                if record_first:
+                    # lần chạy đầu tiên (chưa có mẫu): ghi lại các bước chủ shop tự làm trên cửa sổ lúc dừng ở caption
+                    # (Tùy chỉnh, URL, Tên liên kết, Lưu) - chỉ chữ / nhãn, không ghi mật khẩu / file
+                    from . import browser_tpl as bt0
+                    try:
+                        ctx.expose_binding("__rapRec", lambda _src, ev: rec_events.append(ev))
+                        ctx.add_init_script(bt0.RECORDER_JS)
+                    except Exception as e:
+                        log.warning("BROWSER_FIRST_RECORD_OFF job=%s %s", job["id"], type(e).__name__)
                 pg = ctx.pages[0] if ctx.pages else ctx.new_page()
                 for extra in list(ctx.pages)[1:]:   # chỉ 1 tab
                     try:
                         extra.close()
                     except Exception:
                         pass
-                url = str(s.get("browser_reel_url") or DEFAULT_URL).format(page_id=page.get("page_id") or "")
-                pg.goto(url, wait_until="domcontentloaded", timeout=90000)
-                # chờ theo trạng thái thật: khung đăng (ô chọn video) / trang đăng nhập / kiểm tra tài khoản
-                state = _wait_for(lambda: _page_state(pg), 60, 2)
+                entry_miss = ""
+                if s.get("browser_entry", "facebook") == "business":
+                    url = str(s.get("browser_reel_url") or DEFAULT_URL).format(page_id=page.get("page_id") or "")
+                    pg.goto(url, wait_until="domcontentloaded", timeout=90000)
+                    # chờ theo trạng thái thật: khung đăng (ô chọn video) / trang đăng nhập / kiểm tra tài khoản
+                    state = _wait_for(lambda: _page_state(pg), 60, 2)
+                else:
+                    # facebook.com: via ở tư cách Page -> khung "Tạo thước phim"
+                    state, entry_miss = open_fb_composer(pg, page, shot)
+                    state = state or ("" if entry_miss else "composer")
                 shot(pg, "mo_khung_dang")
                 if state == "checkpoint":
                     mark_logged_out(vid, R_VERIFY)
@@ -1164,6 +1369,7 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     return fail(pg, NOT_LOGGED_IN, "đã đăng xuất: " + R_RELOGIN)
                 tpl_steps = list((tpl or {}).get("steps") or [])
                 out["mode"] = "template" if tpl_steps else "auto"
+                learn: list[dict[str, Any]] = []      # các bước chạy THÀNH CÔNG (đường tự tìm nút) -> mẫu chung
                 out["stop_caption"] = bool(stop_caption)
 
                 def do_step(i: int, stp: dict[str, Any]) -> tuple[str, str]:
@@ -1171,8 +1377,24 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     from . import browser_tpl as bt
                     nm = bt._name(stp) or stp.get("placeholder") or ""
                     head = f"mẫu bước {i + 1}/{len(tpl_steps)} ({bt.describe(stp)})"
-                    wait = 600 if stp.get("submit") else (120 if NEXT_RE.search(nm) else 60)
+                    wait = 600 if stp.get("submit") else (120 if NEXT_RE.search(nm) else
+                                                          (int(s.get("browser_cart_wait_sec", 60)) if CUSTOM_RE.search(nm) else 60))
+                    if stp["kind"] == "upload" and not nm:      # mẫu: ô chọn file có sẵn trên khung đăng
+                        try:
+                            pg.locator("input[type=file]").first.set_input_files(clip_file)
+                        except Exception:
+                            return TPL_STEP, f"{head}: không thấy ô chọn video"
+                        _pause()
+                        left = _wait_uploaded(pg, s)
+                        if left:
+                            return TPL_STEP, f"{head}: video vẫn chưa tải lên xong ({left})"
+                        shot(pg, f"mau_{i + 1:02d}_tai_clip")
+                        return "", ""
                     el = _wait_for(lambda: (lambda e: e if e is not None and _enabled(e) else None)(bt.locate(pg, stp)), wait, 1)
+                    if el is None and CUSTOM_RE.search(nm) and _visible(pg.get_by_text(AFFIL_RE)) is None:
+                        # không phải mẫu hỏng: Facebook không nhận diện link chính (không hiện dòng tùy chỉnh)
+                        return NO_AFFIL, (f"{head}: đã dán caption có link chính, chờ {wait} giây Facebook không hiện dòng "
+                                          "\"Bạn đang chia sẻ liên kết tiếp thị? ... Tùy chỉnh\"")
                     if el is None:
                         return TPL_STEP, f"{head}: chờ {wait} giây không thấy " + ("ô" if stp["kind"] in ("fill", "caption") else "nút") \
                             + (f" \"{nm}\"" if nm else "") + (f" trong cửa sổ \"{stp['dialog']}\"" if stp.get("dialog") else "")
@@ -1190,6 +1412,9 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                         if not _wait_for(lambda: _visible(pg.locator("video")) or _visible(pg.get_by_text(UPLOADING_RE))
                                          or bt.locate(pg, stp) is None, 120, 2):
                             return TPL_STEP, f"{head}: đã giao clip nhưng khung đăng không hiện video / tiến trình tải"
+                        left = _wait_uploaded(pg, s)
+                        if left:
+                            return TPL_STEP, f"{head}: video vẫn chưa tải lên xong ({left})"
                         shot(pg, f"mau_{i + 1:02d}_tai_clip")
                     elif stp["kind"] == "caption":
                         el.click()
@@ -1200,13 +1425,21 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                         val = {"{main_link}": main_link, "{link_name}": link_name, "{caption}": caption}.get(stp["value"], stp["value"])
                         if stp["value"] == "{main_link}" and not main_link:
                             return LINK_NOT_OK, f"{head}: bài chưa có link Shopee chính"
-                        el.fill(val)
+                        if not (stp["value"] == "{main_link}" and same_link(_value(el), main_link)):
+                            el.fill(val)          # Facebook đã tự điền đúng link chính thì giữ nguyên
                         if stp["value"] == "{main_link}":
-                            bad = _wait_for(lambda: _visible(pg.get_by_text(INVALID_RE)), 5, 1)
-                            if bad:
+                            dlg_ = _find_dialog(pg) or pg
+                            ok_ = _wait_for(lambda: "bad" if _visible(dlg_.get_by_text(INVALID_RE)) else _url_tick(dlg_, el), 30, 1)
+                            if ok_ == "bad":
                                 return LINK_NOT_OK, f"{head}: Facebook báo link không hợp lệ"
+                            if not ok_:
+                                return LINK_NOT_OK, f"{head}: chờ 30 giây ô URL không có dấu tích xanh"
                         shot(pg, f"mau_{i + 1:02d}_nhap")
                     else:
+                        if NEXT_RE.search(nm) or stp.get("submit"):
+                            left = _wait_uploaded(pg, s)   # không bấm Tiếp / Đăng khi video còn đang tải
+                            if left:
+                                return TPL_STEP, f"{head}: video vẫn chưa tải lên xong ({left}) - chưa bấm"
                         if stp.get("submit"):
                             shot(pg, "truoc_khi_dang")
                             if on_submit:
@@ -1220,11 +1453,15 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
 
                 def next_and_post() -> dict[str, Any] | None:
                     """Tiếp -> Đăng (mỗi lần bấm Tiếp chờ giao diện đổi bước, không chờ mù theo giây). None = đã bấm Đăng."""
+                    left = _wait_uploaded(pg, s)       # không bấm Tiếp khi video còn đang tải
+                    if left:
+                        return fail(pg, UI_CHANGED, f"bước Tiếp: video vẫn chưa tải lên xong ({left}) - chưa bấm Tiếp")
                     for _ in range(4):
                         nxt = _find_button(pg, NEXT_RE)
                         if not nxt or _find_button(pg, POST_RE):
                             break
                         before_txt = _body_text(pg)[:4000]
+                        learn.append(_desc(nxt, "click", "Tiếp"))
                         nxt.click()
                         _pause()
                         if not _wait_for(lambda: _find_button(pg, POST_RE) or _body_text(pg)[:4000] != before_txt, 60, 1):
@@ -1234,12 +1471,15 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     if not post_btn:
                         return fail(pg, UI_CHANGED, "bước Đăng: chờ 10 phút không thấy nút \"Đăng\" bấm được")
                     shot(pg, "truoc_khi_dang")
+                    learn.append(_desc(post_btn, "click", "Đăng", submit=True))
                     if on_submit:
                         on_submit()          # ghi mốc "đã bấm Đăng" TRƯỚC khi bấm -> mất điện cũng không đăng lại
                     post_btn.click()
                     out["submitted"] = True
                     return None
 
+                if entry_miss:
+                    return fail(pg, UI_CHANGED, entry_miss)
                 if state != "composer" and not tpl_steps:
                     return fail(pg, UI_CHANGED, "bước mở khung đăng Reel: chờ 60 giây không thấy nút \"Thêm video\" / ô chọn video")
                 if tpl_steps:
@@ -1265,18 +1505,23 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                                 return r_
                 else:
                     # 1. tải clip: ô chọn file (giao diện cũ) hoặc nút "Thêm video" -> hộp chọn file (giao diện 12/2026)
-                    miss = _upload_clip(pg, clip_file)
+                    miss = _upload_clip(pg, clip_file, learn)
                     if miss:
                         return fail(pg, UI_CHANGED, "bước tải clip: không thấy " + miss)
                     _pause()
                     if not _wait_for(lambda: _find_button(pg, ADD_VIDEO_RE) is None or _visible(pg.locator("video"))
                                      or _visible(pg.get_by_text(UPLOADING_RE)), 120, 2):
                         return fail(pg, UI_CHANGED, "bước tải clip: đã giao file nhưng khung đăng không hiện video / tiến trình tải")
-                    shot(pg, "da_chon_video")
+                    left = _wait_uploaded(pg, s)       # chờ tải lên xong 100% rồi mới làm bước tiếp
+                    if left:
+                        return fail(pg, UI_CHANGED, f"bước tải clip: chờ {int(s.get('browser_upload_wait_sec', 900)) // 60} "
+                                                    f"phút video vẫn chưa tải lên xong ({left})")
+                    shot(pg, "da_tai_xong_video")
                     # 2. dán caption (như dán tay: chèn cả khối chữ)
                     box = _wait_for(lambda: _caption_box(pg), 120, 2)
                     if not box:
                         return fail(pg, UI_CHANGED, "bước dán caption: không thấy ô \"Mô tả\"")
+                    learn.append(_desc(box, "caption", ""))
                     box.click()
                     _pause()
                     pg.keyboard.insert_text(caption)
@@ -1284,7 +1529,7 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     shot(pg, "da_dan_caption")
                     if not stop_caption:
                         # 3. biểu ngữ sản phẩm: Tùy chỉnh -> URL link chính -> dấu tích xanh -> Tên liên kết -> Lưu
-                        ok_b, bcode, bdetail = _banner(pg, shot, main_link, link_name, s, box)
+                        ok_b, bcode, bdetail = _banner(pg, shot, main_link, link_name, s, box, learn)
                         out.update(banner=ok_b, cart=ok_b, banner_code=bcode,
                                    banner_message="" if ok_b else REASON.get(bcode, bcode) + (f" ({bdetail})" if bdetail else ""))
                         if ok_b:
@@ -1307,6 +1552,9 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                         return fail(pg if ans != "closed" else None, code_, why_)
                     seen = _visible(pg.get_by_text(re.compile(re.escape(link_name), re.I))) is not None
                     out.update(manual=True, manual_seen=seen, banner=False, cart=False)
+                    k_pre = len(learn)
+                    if record_first:
+                        out["rec_steps"] = _user_banner_steps(rec_events, link_name)
                     log.info("BROWSER_WAIT_USER_NEXT job=%s page=%s seen_name=%s", job["id"], page.get("page_name"), seen)
                     shot(pg, "ban_bam_tiep")
                     rest = []
@@ -1335,10 +1583,16 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                            + (f" (tool thấy chữ \"{link_name}\" trên khung đăng trước khi Đăng)." if out.get("manual_seen")
                               else f" (tool KHÔNG thấy chữ \"{link_name}\" trên khung đăng - mở Reel kiểm tra biểu ngữ)."))
                 else:
-                    msg = ("Đã đăng qua trình duyệt" + (" theo mẫu thao tác của Page" if tpl_steps else "")
+                    msg = ("Đã đăng qua trình duyệt" + ((" theo mẫu chung" if (tpl or {}).get("source") == "first_success"
+                                                         else " theo mẫu thao tác của Page") if tpl_steps else "")
                            + (f", đã gắn biểu ngữ sản phẩm \"{link_name}\"." if out["banner"]
                               else f" - CHƯA gắn được biểu ngữ sản phẩm: {out['banner_message']}."))
                 out.update(ok=True, code="BROWSER_POSTED", message=msg)
+                if not tpl_steps and not out.get("manual") and out["banner"]:
+                    out["learned"] = learn           # lần chạy thành công (tự tìm nút) -> publisher lưu mẫu chung
+                elif record_first and out.get("manual") and out.get("manual_seen") and out.get("rec_steps"):
+                    # lần chạy đầu tiên: tool tải clip + caption, chủ shop gắn biểu ngữ, tool Tiếp + Đăng -> mẫu
+                    out["learned"] = learn[:k_pre] + out["rec_steps"] + learn[k_pre:]
                 log.info("BROWSER_POSTED job=%s page=%s", job["id"], page.get("page_name"))
                 return out
             finally:
