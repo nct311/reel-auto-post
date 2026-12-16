@@ -15,6 +15,7 @@ from tests import seed_clips
 from app import config as cfg
 from app import db, links, match_service, rclone_client, shopee
 from app import publisher as pub
+from app import caption as caption_mod
 from app import scheduler as sch
 
 TMP = Path(tempfile.mkdtemp(prefix="rap_links_"))
@@ -230,10 +231,10 @@ def test_7_real_post_sends_cart_comment_once():
         # khởi động lại / đối chiếu lại / đăng lại bài cùng Reel: không đăng comment lần 2
         pub._after_finish(db.get_job(e["job"]["id"]), {**SETTINGS, "dry_run": False}, "tok")
         assert sent["n"] == 1
-        # 16/12/2026: caption lên FB có link chính ở dòng 2 (sau caption chính, trước hashtag), chỉ 1 lần
+        # Chế độ 1 - API (16/12/2026): caption KHÔNG có link Shopee; có dòng nhắn tin Page + hashtag
         cl = sent["caption"].split("\n")
-        assert cl[1].startswith("Link mua giảm 20%: ") and "shopee.vn" in cl[1] and sent["caption"].count("Link mua") == 1
-        assert cl[-1].startswith("#") and "shopee.vn" not in cl[-1]
+        assert "shopee" not in sent["caption"] and "Link mua" not in sent["caption"]
+        assert cl[1] == "💬 Nhắn tin Page để nhận đủ link" and cl[-1].startswith("#")
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():
@@ -312,10 +313,9 @@ def test_8_manual_caption_edit_save_and_post_exact():
         pub.publisher.run_due_once()
         job = db.get_job(e["job"]["id"])
         assert job["status"] == pub.POSTED, (job["status"], job["error_message"])
-        # 16/12/2026: caption sửa tay vẫn đăng đúng chữ đã sửa, tool chỉ chèn dòng link chính làm dòng 2
-        mc = mine_cap.split("\n")
-        got = sent["caption"].split("\n")
-        assert got[0] == mc[0] and got[1].startswith("Link mua giảm 20%: ") and got[2:] == mc[1:], sent["caption"]
+        # Chế độ 1 - API: caption sửa tay đăng đúng chữ đã sửa, không chèn link Shopee
+        assert sent["caption"] == caption_mod.api_caption(mine_cap) and "shopee" not in sent["caption"], sent["caption"]
+        assert "Link mua" not in sent["caption"]
     finally:
         SETTINGS["dry_run"] = True
         for k, v in old.items():
@@ -378,16 +378,18 @@ def test_9_delete_post_cancels_schedule_keeps_clip_back_to_wait_link():
     assert "Xóa bài" in h and "Giờ hẹn" in h and "Reel trên Facebook vẫn còn nguyên, KHÔNG bị xóa" in h
 
 
-def test_main_link_is_full_link_of_first_set1_link():
+def test_browser_main_link_is_short_first_set1_link():
     from app import publisher as pub
     long1 = "https://shopee.vn/product/11/22?mmp_pid=an_1&utm_campaign=c&utm_content=x&utm_medium=affiliates&utm_source=an_1&utm_term=t"
-    sets = json.dumps([{"set_no": 1, "links": [{"name": "A", "url": long1}, {"name": "B", "url": "https://s.shopee.vn/B2"}]}])
-    db.set_link("ML", "1.1", "https://s.shopee.vn/ZZ", "A", "A", "", sets)
-    assert pub._main_link({"page_folder": "ML", "code": "1.1"}) == long1      # link dài: giữ nguyên như lúc nhập
-    sets2 = json.dumps([{"set_no": 1, "links": [{"name": "A", "url": "https://s.shopee.vn/A1"}]}])
+    sets2 = json.dumps([{"set_no": 1, "links": [{"name": "A", "url": "https://s.shopee.vn/A1"}, {"name": "B", "url": long1}]},
+                        {"set_no": 2, "links": [{"name": "C", "url": "https://s.shopee.vn/C3"}]}])
     db.set_link("ML", "1.2", "https://s.shopee.vn/A1", "A", "A", "", sets2, False, long1)
-    assert pub._main_link({"page_folder": "ML", "code": "1.2"}) == long1      # s.shopee.vn: dùng link đầy đủ đã đổi
-
+    assert pub._main_link({"page_folder": "ML", "code": "1.2"}) == "https://s.shopee.vn/A1"   # rút gọn, không đổi link dài
+    sets = json.dumps([{"set_no": 1, "links": [{"name": "A", "url": long1}]}])
+    db.set_link("ML", "1.1", "https://s.shopee.vn/ZZ", "A", "A", "", sets)
+    assert pub._main_link({"page_folder": "ML", "code": "1.1"}) == "https://s.shopee.vn/ZZ"   # đầu Set 1 dài: link đã dán
+    db.set_link("ML", "1.3", long1, "A", "A", "", sets)
+    assert pub._main_link({"page_folder": "ML", "code": "1.3"}) == long1      # không có link rút gọn: giữ, không bịa
 
 if __name__ == "__main__":
     n = 0

@@ -24,7 +24,7 @@ def test_2_six_collapsible_sections_in_order():
     secs = re.findall(r'<details class="pmSec" data-sec="(\w+)"><summary>([^<]+)<', M)
     assert [s for s, _ in secs] == ["info", "slots", "token", "botcake", "comment", "browser"]
     assert [t.strip() for _, t in secs] == ["Thông tin Page", "Buổi đăng", "Token", "Botcake",
-                                            "Trả lời bình luận", "Đăng qua trình duyệt"]
+                                            "Trả lời bình luận", "Chế độ đăng"]
     assert not re.search(r'<details[^>]*\bopen\b', M)                                          # không mở cứng trong HTML
 
 
@@ -48,6 +48,14 @@ def test_4_open_needed_sections_close_restores_page():
     for sec in ["'info'", "'slots'", "'token'", "'botcake'"]:
         assert f"need.push({sec})" in chips
     assert "Via chưa đăng nhập Facebook" in H                                                 # trình duyệt chưa đăng nhập → mở mục đó
+
+
+def test_5_two_post_modes_default_api():
+    assert 'type="radio" name="pmPostMode" id="pmModeApi"' in M and 'type="radio" name="pmPostMode" id="pmBr"' in M
+    assert "Chế độ 1 - Đăng qua API" in M and "Chế độ 2 - Đăng qua trình duyệt" in M
+    assert "$('#pmModeApi').checked = p.browser_cart !== true" in H                       # mặc định chế độ 1
+    assert "Page đang ở: " in H and "Chế độ 1 · API" in H and "Chế độ 2 · trình duyệt" in H   # hiện rõ chế độ
+    assert "browser_cart: $('#pmBr').checked" in H                                       # chỉ đổi cờ chế độ, không xóa gì
 
 
 if __name__ == "__main__":

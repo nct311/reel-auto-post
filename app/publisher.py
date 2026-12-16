@@ -504,9 +504,9 @@ def publish(job: dict[str, Any]) -> dict[str, Any]:
         _check_stop(job)
         # Checkpoint TRƯỚC khi gọi finish: từ đây Reel có thể đã lên Page.
         _set(job, POSTING, step="FINISH_SENT", msg="Gửi finish (đăng Reel)")
-        # 16/12/2026 (chủ shop chốt): caption CÓ link Shopee chính - dòng "Link mua giảm 20%: <link chính>" ngay sau
-        # caption chính, trước hashtag. Comment đầu tiên vẫn đủ Set link như cũ.
-        cap = caption_mod.post_caption(job["caption"], _main_link(job))
+        # Chế độ 1 - đăng qua API (16/12/2026, chủ shop chốt): caption KHÔNG có link Shopee, có dòng "Nhắn tin Page
+        # để nhận đủ link" + hashtag. Đủ Set link ở comment đầu tiên, Botcake đẩy sau khi có post_id.
+        cap = caption_mod.api_caption(job["caption"])
         meta.reels_finish(page_id, st["video_id"], token, version, cap, timeout,
                           ai_label=bool(s.get("ai_label_param", True)))
         _set(job, POSTING, step="FINISHED", msg="finish xong - Meta nhận đăng")
@@ -543,33 +543,28 @@ def _find_new_reel(page_id: str, token: str, version: str, timeout: int, before:
 
 
 def _main_link(job: dict[str, Any], lk: dict[str, Any] | None = None) -> str:
-    """Link chính trên caption (16/12/2026, chủ shop chốt lần 2): link ĐẦY ĐỦ shopee.vn/product/...?<tham số tiếp thị>
-    của link đầu tiên Set 1 - KHÔNG dùng link rút gọn s.shopee.vn.
-    - Link đầu Set 1 đã là link dài: giữ nguyên đúng như lúc nhập.
-    - Link đầu Set 1 là s.shopee.vn: dùng link dài tool đã đổi lúc nhập (caption_url), chưa có thì đổi bằng cách đi theo
-      chuyển hướng của chính link đó (shopee.long_link). Không đổi được thì dùng link đã dán + ghi Lịch sử."""
+    """Chế độ 2 - đăng qua trình duyệt (16/12/2026, chủ shop chốt): link duy nhất trên caption + ô URL Tùy chỉnh là link
+    RÚT GỌN s.shopee.vn = link đầu tiên của Set 1 (đúng như đã dán). Link đầu Set 1 là link dài: dùng link chính đã dán
+    nếu là s.shopee.vn, không thì giữ link dài + ghi Lịch sử (tool không tự tạo được link rút gọn - cần link
+    s.shopee.vn lấy từ Shopee Affiliate)."""
     from . import linkdoc, shopee
     lk = lk if lk is not None else (db.get_link(job["page_folder"], job["code"]) or {})
-    link = ""
+    first_url = ""
     try:
         sets = sorted(linkdoc.stored_sets(lk), key=lambda x: int(x.get("set_no") or 0)) if lk.get("url") else []
         first = next((x for x in sets if x.get("links")), None)
-        link = str(first["links"][0]["url"]).strip() if first else ""
+        first_url = str(first["links"][0]["url"]).strip() if first else ""
     except Exception:
-        link = ""
-    link = link or str(lk.get("url") or "").strip()
-    if not link or not shopee.is_short(link):
-        return link
-    if lk.get("caption_url") and shopee.is_short(str(lk.get("url") or "")) and \
-            str(lk.get("url") or "").strip().rstrip("/") == link.rstrip("/"):
-        return str(lk["caption_url"])                # link dài đã đổi lúc nhập link (cùng link đầu Set 1)
-    long_url, note = shopee.long_link(link)
-    if long_url:
-        return long_url
-    if job.get("id"):
-        db.add_event(job["id"], job.get("status") or POSTING, job.get("step") or "",
-                     f"Link đầu tiên của Set 1 là link rút gọn và tool chưa đổi được sang link đầy đủ shopee.vn/product/... "
-                     f"({note}) - caption tạm dùng link đã dán.")
+        first_url = ""
+    pasted = str(lk.get("url") or "").strip()
+    link = first_url or pasted
+    if link and not shopee.is_short(link):
+        if pasted and shopee.is_short(pasted):
+            return pasted
+        if job.get("id"):
+            db.add_event(job["id"], job.get("status") or POSTING, job.get("step") or "",
+                         "Link đầu tiên của Set 1 là link dài (không phải s.shopee.vn) - tool không tự rút gọn được, "
+                         "caption dùng nguyên link đã dán. Muốn link rút gọn thì dán link s.shopee.vn lấy từ Shopee Affiliate.")
     return link
 
 

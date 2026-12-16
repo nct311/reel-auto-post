@@ -139,6 +139,13 @@ def post_caption(text: str, link: str, doc: LinkDoc | None = None, with_sets: bo
     return "\n".join(head + mid + rest)
 
 
+def api_caption(text: str) -> str:
+    """Chế độ 1 - đăng qua API (16/12/2026, chủ shop chốt): caption KHÔNG có link Shopee - dòng caption chính, dòng
+    "💬 Nhắn tin Page để nhận đủ link", hashtag (caption tool tạo luôn có dòng này). Chỉ bỏ dòng link Shopee, phần
+    còn lại giữ đúng chữ (caption sửa tay đăng đúng như đã sửa). Đủ Set link nằm ở comment đầu tiên + Botcake."""
+    return strip_link(text)
+
+
 def link_second(text: str) -> str:
     """Caption: bảo đảm dòng "Link mua giảm 20%: ..." là dòng 2 (bài cũ để dòng này ở đầu / ở cuối)."""
     lines = (text or "").split("\n")

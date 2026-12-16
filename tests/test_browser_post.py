@@ -407,10 +407,9 @@ def test_4_publisher_browser_caption_has_main_link_and_banner_marked():
         j = _job("p1")
         pub._browser_try(j, PAGE, "clip.mp4", j["caption"], S, "tok", "v27.0", 30)
         assert AFTER == ["r_new"]
-        # 16/12/2026: link chính trên caption = link đầu Set 1 đúng như đã dán (s.shopee.vn), không đổi sang link dài
-        # 16/12/2026 (lần 2): link chính trên caption = link ĐẦY ĐỦ shopee.vn/product/... của link đầu Set 1
-        assert SEEN["main_link"] == MAIN and SEEN["cap"].split("\n")[1] == "Link mua giảm 20%: " + MAIN
-        assert "s.shopee.vn" not in SEEN["cap"]
+        # Chế độ 2 (16/12/2026, chốt lần 3): caption có đúng 1 link RÚT GỌN s.shopee.vn = link đầu Set 1
+        assert SEEN["main_link"] == "https://s.shopee.vn/X1"
+        assert SEEN["cap"].split("\n")[1] == "Link mua giảm 20%: https://s.shopee.vn/X1" and SEEN["cap"].count("shopee") == 1
         assert SEEN["link_name"] == "Link giảm 20%" and SEEN["on_fail"] == "post"      # mặc định vẫn đăng
         j = db.get_job("p1")
         info = pub.cart_info(j)

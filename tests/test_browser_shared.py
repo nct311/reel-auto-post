@@ -16,11 +16,12 @@ from app import db
 from app import publisher as pub
 
 FB, LOG, PAGE, S = T.FB, T.LOG, T.PAGE, T.S
-MAIN = T.MAIN                              # link chính = link ĐẦY ĐỦ shopee.vn/product/... của link đầu Set 1
+MAIN = "https://s.shopee.vn/X1"            # chế độ 2: link rút gọn s.shopee.vn = link đầu Set 1 (đúng như đã dán)
 PAGE2 = {"drive_folder": "17. Nang Tho", "page_name": "NANG THO", "page_id": "222", "enabled": True, "browser_cart": True}
-MAIN2 = "https://shopee.vn/product/9/9?utm_source=x"
+MAIN2 = "https://s.shopee.vn/Y2"
 db.set_link(PAGE2["drive_folder"], "12.12.2", "https://s.shopee.vn/Y2", "Váy", "Váy", "", "[]")
-db._q("UPDATE post_links SET caption_url=? WHERE page_folder=? AND code=?", (MAIN2, PAGE2["drive_folder"], "12.12.2"))
+db._q("UPDATE post_links SET caption_url=? WHERE page_folder=? AND code=?", ("https://shopee.vn/product/9/9?utm_source=x",
+                                                                         PAGE2["drive_folder"], "12.12.2"))
 VIAS = {"111": {"id": "v1", "name": "Via 1"}, "222": {"id": "v2", "name": "Via 2"}}
 bp.via_for_page = lambda page: VIAS[str(page.get("page_id"))]
 CALLS = []
@@ -172,7 +173,7 @@ def test_3_other_page_uses_her_daily_look_template_with_own_data():
     c = CALLS[0]
     assert c["tpl"] and not c["stop"] and c["page"] == "NANG THO" and c["via"] == "v2" and c["clip"] == "clip_222.mp4"
     assert c["main"] == MAIN2 and MAIN2 in c["cap"] and MAIN not in c["cap"] and c["cap"].count("shopee.vn") == 1
-    assert "s.shopee.vn" not in c["cap"]                                          # không dùng link rút gọn
+    assert "shopee.vn/product" not in c["cap"] and "utm_" not in c["cap"]          # không dùng link dài
     assert ("fill", "url", MAIN2) in LOG and ("click", "post") in LOG
     assert "theo mẫu chung" in _events("s3") and "Her Daily look" in _events("s3")
     assert db.get_state("browser_tpl:_shared") == before

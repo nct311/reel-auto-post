@@ -186,7 +186,10 @@ def test_9_api_caption_link_line_2_once_and_comment_unchanged():
     again = cap_mod.post_caption(c, "https://shopee.vn/x")                     # đăng lại: không nhân đôi dòng link
     assert again == c
     src = open("app/publisher.py", encoding="utf-8").read()
-    assert "caption_mod.post_caption(job[\"caption\"], _main_link(job))" in src      # đăng qua API
+    assert "cap = caption_mod.api_caption(job[\"caption\"])" in src                 # chế độ 1 - API: không có link
+    a = cap_mod.api_caption(c)
+    assert "shopee" not in a and a.split("\n") == ["Áo xinh", cap_mod.POINTER, "#a #b"]
+    assert cap_mod.api_caption("Áo xinh\n#a") == "Áo xinh\n#a"                       # caption sửa tay: giữ đúng chữ
     assert "cart_comment" in src and "botcake_push" in src                       # comment Set + Botcake giữ nguyên
 
 

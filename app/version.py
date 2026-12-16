@@ -1,2 +1,2 @@
 """Phiên bản chương trình. Nằm trong code (không nằm trong config/) để nút Cập nhật thay được."""
-VERSION = "1.0.4"
+VERSION = "1.0.5"

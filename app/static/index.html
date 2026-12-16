@@ -373,8 +373,11 @@
           <label class="pmChk" style="margin-top:0"><input type="checkbox" id="pmCr"><span>Tool tự trả lời bình luận Reel (7 ngày sau khi đăng): rep công khai + nhắn riêng đủ Set link cho người comment</span></label>
           <div id="pmCrInfo" class="small muted" style="margin-top:6px">Cần token Page có quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement, pages_messaging. Khi bật, tắt mục Bình luận của Page này trong Botcake để không trả lời 2 lần.<br>Quét comment mỗi 30 giây trong 24 giờ đầu sau khi đăng, thưa dần sau đó (chưa dùng webhook: tool chạy trên máy, Meta chỉ gửi webhook tới địa chỉ HTTPS công khai). Câu rep nằm ngay dưới comment của khách và nhắc khách xem mục Tin nhắn chờ. Không gắn thẻ (nhắc tên) được người comment: Graph API chỉ cho Page nhắc tên Trang khác, không có cách gắn thẻ cá nhân.</div>
         </div></details>
-        <details class="pmSec" data-sec="browser"><summary>Đăng qua trình duyệt <span class="pmChip" id="pmChBr"></span></summary><div class="pmIn">
-          <label class="pmChk" style="margin-top:0"><input type="checkbox" id="pmBr"><span>Đăng qua trình duyệt để gắn biểu ngữ sản phẩm "Link giảm 20%" (thay cho đăng qua API)</span></label>
+        <details class="pmSec" data-sec="browser"><summary>Chế độ đăng <span class="pmChip" id="pmChBr"></span></summary><div class="pmIn">
+          <div class="small muted" style="margin-bottom:4px">Chọn 1 trong 2 chế độ cho Page này. Đổi chế độ không làm mất link, caption, token hay mẫu chung đã lưu.</div>
+          <label class="pmChk" style="margin-top:0"><input type="radio" name="pmPostMode" id="pmModeApi"><span><b>Chế độ 1 - Đăng qua API</b> (mặc định): caption không có link Shopee (caption chính, dòng "💬 Nhắn tin Page để nhận đủ link", hashtag). Đủ Set 1, Set 2, Set 3 ở comment đầu tiên, Botcake tự đẩy sau khi có post_id, nhãn AI bật qua API.</span></label>
+          <label class="pmChk"><input type="radio" name="pmPostMode" id="pmBr"><span><b>Chế độ 2 - Đăng qua trình duyệt</b>: caption có đúng 1 link rút gọn s.shopee.vn (link đầu tiên của Set 1) dạng "Link mua giảm 20%: &lt;link rút gọn&gt;". Tool mở Tạo thước phim, tải video, dán caption, bấm Tùy chỉnh, nhập đúng link rút gọn đó, chờ dấu tích xanh, đổi tên "Link giảm 20%", Lưu, Tiếp, bật nhãn AI rồi Đăng. Comment đầu tiên vẫn đủ Set link, Botcake vẫn đẩy sau khi có post_id.</span></label>
+          <div id="pmModeNow" class="small" style="margin-top:6px;font-weight:600"></div>
           <div id="pmBrBox" class="small" style="margin-top:6px">
             <div style="color:var(--red)">⚠ Chậm hơn đăng qua API và dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện). Chỉ bật cho Page thật sự cần giỏ hàng.</div>
             <div class="muted" style="margin-top:4px">Tool mở khung đăng Reel bằng hồ sơ trình duyệt riêng của via, tải clip, dán caption có link Shopee chính, chờ dòng "Bạn đang chia sẻ liên kết tiếp thị?" rồi bấm Tùy chỉnh, nhập link chính vào ô URL, chờ dấu tích xanh, nhập tên "Link giảm 20%", bấm Lưu, rồi mới Tiếp và Đăng. Tool chờ theo trạng thái thật trên giao diện; bước nào không thấy (không hiện Tùy chỉnh, link không có tích xanh, chưa đăng nhập, Facebook bắt kiểm tra tài khoản) thì dừng phần trình duyệt, không bấm Đăng, Lịch sử ghi rõ lý do và làm theo lựa chọn bên dưới. Cần bản Setup mới (có Playwright + Chromium), nút Cập nhật trong app không cài trình duyệt.</div>
@@ -827,7 +830,7 @@ function renderPageTable(){
     const sc = scans[p.drive_folder];
     const scanNote = sc && !sc.ok ? ` <span class="small muted" title="Lần quét cuối lỗi - đang hiện dữ liệu cũ">· quét lỗi</span>` : '';
     return `<tr style="${on?'':'opacity:.55'}">
-      <td><b>${esc(p.page_name)}</b>${p.page_id?'':' <span class="small" style="color:var(--red)">· chưa có page_id</span>'}${scanNote}</td>
+      <td><b>${esc(p.page_name)}</b> <span class="badge ${p.browser_cart===true?'b-blue':'b-grey'}" title="Chế độ đăng của Page - đổi trong Cài đặt Page">${p.browser_cart===true?'Chế độ 2 · trình duyệt':'Chế độ 1 · API'}</span>${p.page_id?'':' <span class="small" style="color:var(--red)">· chưa có page_id</span>'}${scanNote}</td>
       <td>${ti.via_name ? esc(ti.via_name) : '<span class="muted">—</span>'}</td>
       <td>${tok}</td>
       <td class="nw"><button class="btn-secondary" data-cfg="${f}">Cài đặt</button>
@@ -857,7 +860,7 @@ function openPageModal(f){
   $('#pmTitle').textContent = 'Cài đặt: ' + p.page_name;
   $('#pmId').value = p.page_id || '';
   const sl = p.slots || [1,2];
-  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true; $('#pmBr').checked = p.browser_cart === true; $('#pmBrFail').value = p.browser_banner_fail === 'stop' ? 'stop' : 'post'; $('#pmBrMode').value = p.browser_mode === 'template' ? 'template' : 'auto'; $('#pmBrStop').checked = p.browser_stop_caption !== undefined ? p.browser_stop_caption === true : p.browser_mode === 'template'; pmBrAutoCheck(); pmTplLoad();
+  $('#pmS1').checked = sl.includes(1); $('#pmS2').checked = sl.includes(2); $('#pmBc').checked = p.botcake_enabled !== false; $('#pmBcAuto').checked = p.botcake_auto !== false; $('#pmCr').checked = p.comment_reply === true; $('#pmBr').checked = p.browser_cart === true; $('#pmModeApi').checked = p.browser_cart !== true; pmModeShow(); $('#pmBrFail').value = p.browser_banner_fail === 'stop' ? 'stop' : 'post'; $('#pmBrMode').value = p.browser_mode === 'template' ? 'template' : 'auto'; $('#pmBrStop').checked = p.browser_stop_caption !== undefined ? p.browser_stop_caption === true : p.browser_mode === 'template'; pmBrAutoCheck(); pmTplLoad();
   const ti = p.token_info || {};
   $('#pmTokInfo').innerHTML = `<span class="badge ${TOKLV[ti.level]||'b-grey'}">${TOKTXT[ti.level]||'-'}</span>`
     + (ti.via_name ? ` via <b>${esc(ti.via_name)}</b>` : '') + ` ${esc(ti.message||'')}`;
@@ -1037,20 +1040,27 @@ $('#pmBrLogout').onclick = e => busy(e.target, async () => {
   } catch(err){ m.innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`; }
 });
 let pmBrLast = null;
+function pmModeShow(){
+  const br = $('#pmBr').checked;
+  $('#pmModeNow').textContent = 'Page đang ở: ' + (br ? 'Chế độ 2 - Đăng qua trình duyệt' : 'Chế độ 1 - Đăng qua API');
+  $('#pmBrBox').style.display = br ? '' : 'none';
+}
 function pmBrChip(st){
   if(st !== undefined) pmBrLast = st;
-  if(!$('#pmBr').checked){ pmChip('#pmChBr', 'Tắt'); return; }
+  if(!$('#pmBr').checked){ pmChip('#pmChBr', 'Chế độ 1 - API'); return; }
   const s2 = pmBrLast;
   if(s2 && !s2.open && !s2.logged_in_at){   // bật mà via chưa đăng nhập: mục này đang cần sửa, mở ra
     pmChip('#pmChBr', 'Via chưa đăng nhập Facebook', 'bad'); document.querySelector('#pageModal .pmSec[data-sec="browser"]').open = true;
-  } else pmChip('#pmChBr', 'Đang bật', 'ok');
+  } else pmChip('#pmChBr', 'Chế độ 2 - trình duyệt', 'ok');
 }
 // đổi lựa chọn trong popup thì nhãn tóm tắt cập nhật ngay
-['#pmId','#pmS1','#pmS2','#pmBc','#pmBcAuto','#pmCr','#pmBr'].forEach(id => $(id).addEventListener(id === '#pmId' ? 'input' : 'change', () => setTimeout(() => {   // sau handler xác nhận của #pmBr
+['#pmId','#pmS1','#pmS2','#pmBc','#pmBcAuto','#pmCr','#pmBr','#pmModeApi'].forEach(id => $(id).addEventListener(id === '#pmId' ? 'input' : 'change', () => setTimeout(() => {   // sau handler xác nhận của #pmBr
   const p = pagesData.find(x => x.drive_folder === pmFolder); if(p) pmChips(p);
 })));
+$('#pmModeApi').onchange = () => pmModeShow();
 $('#pmBr').onchange = () => {
-  if($('#pmBr').checked && !confirm('Bật đăng qua trình duyệt cho Page này?\n\n- Chậm hơn đăng qua API.\n- Dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện Facebook).\n- Bước nào trên Facebook không thấy (chưa gắn được biểu ngữ sản phẩm) thì dừng phần trình duyệt, làm theo lựa chọn bên dưới (mặc định đăng qua API thay thế), Lịch sử ghi rõ lý do.\n\nCần đăng nhập Facebook cho via 1 lần (mở cửa sổ đăng nhập hoặc dán cookie) và bản Setup mới có Playwright + Chromium.')) $('#pmBr').checked = false;
+  if($('#pmBr').checked && !confirm('Chuyển Page này sang Chế độ 2 - Đăng qua trình duyệt?\n\n- Chậm hơn đăng qua API.\n- Dễ bị Facebook kiểm tra tài khoản via hơn (thao tác tự động trên giao diện Facebook).\n- Bước nào trên Facebook không thấy (chưa gắn được biểu ngữ sản phẩm) thì dừng phần trình duyệt, làm theo lựa chọn bên dưới (mặc định đăng qua API thay thế), Lịch sử ghi rõ lý do.\n\nCần đăng nhập Facebook cho via 1 lần (mở cửa sổ đăng nhập hoặc dán cookie) và bản Setup mới có Playwright + Chromium.')) { $('#pmBr').checked = false; $('#pmModeApi').checked = true; }
+  pmModeShow();
 };
 $('#pmBrCkSave').onclick = e => busy(e.target, async () => {
   const cookie = $('#pmBrCk').value.trim(); const msg = $('#pmBrCkMsg');
