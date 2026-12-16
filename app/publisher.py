@@ -543,23 +543,33 @@ def _find_new_reel(page_id: str, token: str, version: str, timeout: int, before:
 
 
 def _main_link(job: dict[str, Any], lk: dict[str, Any] | None = None) -> str:
-    """Link chính trên caption (16/12/2026, chủ shop chốt): link ĐẦU TIÊN của Set 1 - đúng link rút gọn s.shopee.vn
-    đã dán (giống comment đầu tiên), KHÔNG đổi sang link dài shopee.vn/product/...?utm_.... Link đã dán là link dài thì
-    giữ nguyên + ghi Lịch sử: tool không tự rút gọn được (cần lấy link s.shopee.vn từ Shopee Affiliate)."""
+    """Link chính trên caption (16/12/2026, chủ shop chốt lần 2): link ĐẦY ĐỦ shopee.vn/product/...?<tham số tiếp thị>
+    của link đầu tiên Set 1 - KHÔNG dùng link rút gọn s.shopee.vn.
+    - Link đầu Set 1 đã là link dài: giữ nguyên đúng như lúc nhập.
+    - Link đầu Set 1 là s.shopee.vn: dùng link dài tool đã đổi lúc nhập (caption_url), chưa có thì đổi bằng cách đi theo
+      chuyển hướng của chính link đó (shopee.long_link). Không đổi được thì dùng link đã dán + ghi Lịch sử."""
     from . import linkdoc, shopee
     lk = lk if lk is not None else (db.get_link(job["page_folder"], job["code"]) or {})
     link = ""
     try:
         sets = sorted(linkdoc.stored_sets(lk), key=lambda x: int(x.get("set_no") or 0)) if lk.get("url") else []
         first = next((x for x in sets if x.get("links")), None)
-        link = str(first["links"][0]["url"]) if first else ""
+        link = str(first["links"][0]["url"]).strip() if first else ""
     except Exception:
         link = ""
-    link = link or str(lk.get("url") or "")
-    if link and not shopee.is_short(link) and job.get("id"):
+    link = link or str(lk.get("url") or "").strip()
+    if not link or not shopee.is_short(link):
+        return link
+    if lk.get("caption_url") and shopee.is_short(str(lk.get("url") or "")) and \
+            str(lk.get("url") or "").strip().rstrip("/") == link.rstrip("/"):
+        return str(lk["caption_url"])                # link dài đã đổi lúc nhập link (cùng link đầu Set 1)
+    long_url, note = shopee.long_link(link)
+    if long_url:
+        return long_url
+    if job.get("id"):
         db.add_event(job["id"], job.get("status") or POSTING, job.get("step") or "",
-                     "Link đầu tiên của Set 1 là link dài (không phải s.shopee.vn) - tool không tự rút gọn được, caption "
-                     "dùng nguyên link đã dán. Muốn caption có link rút gọn thì dán link s.shopee.vn lấy từ Shopee Affiliate.")
+                     f"Link đầu tiên của Set 1 là link rút gọn và tool chưa đổi được sang link đầy đủ shopee.vn/product/... "
+                     f"({note}) - caption tạm dùng link đã dán.")
     return link
 
 
@@ -637,6 +647,13 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
             log.info("BROWSER_SHARED_TPL_NOT_SAVED job=%s page=%s %s", job["id"], job["page_folder"], why[:100])
     if not r["submitted"]:
         no_template("bài chưa đăng thành công qua trình duyệt")
+    if not r["submitted"] and r["code"] == browser_post.AI_MISSING:
+        # không thấy / không bật được công tắc "Thêm nhãn AI": KHÔNG đăng bài này (cả qua API), không báo đã bật
+        log.warning("BROWSER_AI_LABEL_MISSING job=%s page=%s", job["id"], job["page_folder"])
+        why = r["message"] + (f". Ảnh chụp lúc dừng: {r['shot']}" if r.get("shot") else "")
+        return _set(job, HELD, error_code=r["code"],
+                    error_message=f"Không thấy công tắc nhãn AI: {why}. Tool KHÔNG đăng bài này (cả qua API) và chưa "
+                                  "bật nhãn AI. Kiểm tra màn hình Chia sẻ trên Facebook rồi bấm Đăng lại.")
     if not r["submitted"] and r["code"] in (browser_post.USER_CANCEL, browser_post.WAIT_TIMEOUT):
         log.warning("BROWSER_WAIT_USER_STOP job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
         return _set(job, HELD, error_code=r["code"],

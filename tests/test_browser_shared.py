@@ -1,3 +1,4 @@
+import json
 """Lần chạy đầu tiên làm mẫu + mẫu chung cho mọi Page (prompt gộp 16/12/2026). Trình duyệt + Meta giả.
 - Chưa có mẫu: lần chạy đầu tiên dừng ở bước caption (tool tải clip + caption 1 link chính, đưa cửa sổ ra trước),
   chủ shop tự Tùy chỉnh / đổi tên / Lưu, bấm Tiếp trong tool -> tool Đăng. Thành công -> tool tự lưu làm mẫu chung
@@ -15,12 +16,11 @@ from app import db
 from app import publisher as pub
 
 FB, LOG, PAGE, S = T.FB, T.LOG, T.PAGE, T.S
-MAIN = "https://s.shopee.vn/X1"            # link chính = link đầu Set 1 đúng như đã dán (16/12/2026)
+MAIN = T.MAIN                              # link chính = link ĐẦY ĐỦ shopee.vn/product/... của link đầu Set 1
 PAGE2 = {"drive_folder": "17. Nang Tho", "page_name": "NANG THO", "page_id": "222", "enabled": True, "browser_cart": True}
-MAIN2 = "https://s.shopee.vn/Y2"
+MAIN2 = "https://shopee.vn/product/9/9?utm_source=x"
 db.set_link(PAGE2["drive_folder"], "12.12.2", "https://s.shopee.vn/Y2", "Váy", "Váy", "", "[]")
-db._q("UPDATE post_links SET caption_url=? WHERE page_folder=? AND code=?", ("https://shopee.vn/product/9/9?utm_source=x",
-                                                                         PAGE2["drive_folder"], "12.12.2"))
+db._q("UPDATE post_links SET caption_url=? WHERE page_folder=? AND code=?", (MAIN2, PAGE2["drive_folder"], "12.12.2"))
 VIAS = {"111": {"id": "v1", "name": "Via 1"}, "222": {"id": "v2", "name": "Via 2"}}
 bp.via_for_page = lambda page: VIAS[str(page.get("page_id"))]
 CALLS = []
@@ -160,7 +160,8 @@ def test_2_second_run_same_page_follows_template_no_stop():
     _go("s2", PAGE)
     c = CALLS[0]
     assert c["tpl"] and not c["stop"] and not c["first"] and not bp.waiting_list()
-    want = [("click", "custom"), ("fill", "url", MAIN), ("fill", "name", "Link giảm 20%"), ("click", "save"), ("click", "post")]
+    want = [("click", "custom"), ("fill", "url", MAIN), ("fill", "name", "Link giảm 20%"), ("click", "save"), ("click", "ai"),
+            ("click", "post")]
     assert [x for x in LOG if x in want] == want, LOG                   # tool tự Tùy chỉnh + đổi tên theo mẫu
     assert db.get_job("s2")["cart_status"] == pub.CART_TPL
 
@@ -171,7 +172,7 @@ def test_3_other_page_uses_her_daily_look_template_with_own_data():
     c = CALLS[0]
     assert c["tpl"] and not c["stop"] and c["page"] == "NANG THO" and c["via"] == "v2" and c["clip"] == "clip_222.mp4"
     assert c["main"] == MAIN2 and MAIN2 in c["cap"] and MAIN not in c["cap"] and c["cap"].count("shopee.vn") == 1
-    assert "shopee.vn/product" not in c["cap"] and "utm_" not in c["cap"]          # không dùng link dài
+    assert "s.shopee.vn" not in c["cap"]                                          # không dùng link rút gọn
     assert ("fill", "url", MAIN2) in LOG and ("click", "post") in LOG
     assert "theo mẫu chung" in _events("s3") and "Her Daily look" in _events("s3")
     assert db.get_state("browser_tpl:_shared") == before
@@ -256,8 +257,39 @@ def test_7c_ai_label_turned_on_before_post_missing_switch_blocks_post():
     _go("s15", PAGE)
     acts = [x for x in LOG if x[0] == "click"]
     assert ("click", "ai") in acts and acts.index(("click", "ai")) < acts.index(("click", "post"))
-    _go("s16", PAGE, no_ai_switch=True)
-    assert ("click", "post") not in LOG and "nhãn AI" in _events("s16")
+    t = bt.shared()
+    i_ai = next(i for i, x in enumerate(t["steps"]) if x["kind"] == "ai_label")
+    i_save = max(i for i, x in enumerate(t["steps"]) if bp.SAVE_RE.search(bt._name(x) or ""))
+    # Lưu -> (Tiếp, khung giả này không có nút Tiếp - Chrome thật kiểm riêng) -> nhãn AI -> Đăng
+    assert i_save < i_ai == len(t["steps"]) - 2 and t["steps"][-1].get("submit")
+    api = []
+    old = pub.meta.reels_start
+    pub.meta.reels_start = lambda *a, **k: api.append(1) or {"video_id": "x"}
+    try:
+        _go("s16", PAGE, no_ai_switch=True)
+    finally:
+        pub.meta.reels_start = old
+    j = db.get_job("s16")
+    assert ("click", "post") not in LOG and not api and j["status"] == pub.HELD and j["error_code"] == bp.AI_MISSING
+    assert "Không thấy công tắc nhãn AI" in (j["error_message"] or "") and "KHÔNG đăng" in j["error_message"]
+    assert "đã bật nhãn AI" not in _events("s16")
+    assert bt.shared_usable() is not None                                # không phải mẫu hỏng
+
+
+def test_7d_old_shared_template_without_ai_step_is_upgraded():
+    from app import browser_post as bpm
+    t = bt.shared()
+    old = [x for x in t["steps"] if x["kind"] != "ai_label" and not bpm.NEXT_RE.search(bt._name(x) or "")]
+    bt.save_shared(old, "Her Daily look")                                # mẫu cũ: Lưu -> Đăng (thiếu Tiếp + nhãn AI)
+    raw_before = json.loads(db.get_state("browser_tpl:_shared"))
+    assert not any(x["kind"] == "ai_label" for x in raw_before["steps"])
+    t2 = bt.shared()
+    kinds = [("ai" if x["kind"] == "ai_label" else bt._name(x)) for x in t2["steps"]][-3:]
+    assert kinds[1:] == ["ai", t2["steps"][-1]["text"] or t2["steps"][-1]["label"]] and kinds[0] == "Tiếp", kinds
+    assert bt.learned_ok(t2["steps"]) and t2.get("upgraded_ai")
+    saved = json.loads(db.get_state("browser_tpl:_shared"))
+    assert any(x["kind"] == "ai_label" for x in saved["steps"])          # đã ghi đè mẫu cũ, không giữ mẫu thiếu bước
+    assert any("nhãn AI" in d for d in bt.shared_summary()["steps"])
 
 
 def test_8_page_own_recorded_template_still_wins():

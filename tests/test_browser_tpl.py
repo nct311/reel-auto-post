@@ -50,19 +50,20 @@ def test_1_compile_steps_from_sample():
     assert kinds == [("upload", "Thêm video", None), ("caption", "Cho người ", "{caption}"),
                      ("click", "Tùy chỉnh", None), ("fill", "URL", "{main_link}"),
                      ("fill", "Tên liên kết", "{link_name}"), ("click", "Lưu", None), ("click", "Đăng", None)], kinds
-    assert steps[-1].get("submit") and not bt.check(steps)
+    assert steps[-1].get("submit") and bt.check(steps) == ["bật nhãn AI"]      # ghi tay chưa bật nhãn AI -> báo thiếu
     raw = json.dumps(steps, ensure_ascii=False)
     assert MAIN not in raw and "Áo đẹp" not in raw                     # không lưu caption / link affiliate
     d = [bt.describe(x) for x in steps]
     assert d[0] == 'Bấm "Thêm video" rồi chọn clip' and "link Shopee chính" in d[3] and d[-1].endswith("bấm Đăng")
-    assert bt.check(steps[:2]) == ["bấm Tùy chỉnh", "nhập link Shopee chính vào ô URL", "bấm Đăng"]
+    assert bt.check(steps[:2]) == ["bấm Tùy chỉnh", "nhập link Shopee chính vào ô URL", "bật nhãn AI", "bấm Đăng"]
     assert "password" in bt.RECORDER_JS                                   # không ghi ô mật khẩu
 
 
 def test_2_save_get_summary_per_page():
     bt.save("16. Her Daily look", _tpl()["steps"], "v1")
     sm = bt.summary("16. Her Daily look")
-    assert sm["has"] and len(sm["steps"]) == 7 and not sm["missing"] and not bt.summary("15. Khác")["has"]
+    # mẫu cũ 7 bước chưa có nhãn AI -> tự cập nhật: thêm "Tiếp" + "Bật nhãn AI" trước Đăng
+    assert sm["has"] and len(sm["steps"]) == 9 and not sm["missing"] and "nhãn AI" in sm["steps"][7] and not bt.summary("15. Khác")["has"]
     bt.delete("16. Her Daily look")
     assert not bt.summary("16. Her Daily look")["has"]
 
@@ -145,7 +146,7 @@ def test_6_cancel_holds_job_no_api():
     res = box["r"]
     assert res["status"] == pub.HELD and res["error_code"] == bp.USER_CANCEL and "KHÔNG đăng" in res["error_message"]
     ev = " | ".join(e["message"] for e in db.job_events("t6"))
-    assert "theo mẫu thao tác của Page (7 bước" in ev and "Đã nhập xong caption - chờ bạn thao tác tiếp" in ev, ev
+    assert "theo mẫu thao tác của Page (9 bước" in ev and "Đã nhập xong caption - chờ bạn thao tác tiếp" in ev, ev
     assert ("click", "post") not in LOG
 
 

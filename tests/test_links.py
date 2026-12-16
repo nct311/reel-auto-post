@@ -2,6 +2,7 @@
 tự sinh caption < 150 ký tự + 6 hashtag, tự lưu SQLite, Chờ link -> Sẵn sàng đăng -> tự tạo bài theo lịch.
 Drive / Shopee / Meta đều giả lập, chạy DRY_RUN, không gọi mạng. Chạy: .venv\\Scripts\\python.exe -m tests.test_links"""
 import io
+import json
 import re
 import shutil
 import tempfile
@@ -377,6 +378,17 @@ def test_9_delete_post_cancels_schedule_keeps_clip_back_to_wait_link():
     assert "Xóa bài" in h and "Giờ hẹn" in h and "Reel trên Facebook vẫn còn nguyên, KHÔNG bị xóa" in h
 
 
+def test_main_link_is_full_link_of_first_set1_link():
+    from app import publisher as pub
+    long1 = "https://shopee.vn/product/11/22?mmp_pid=an_1&utm_campaign=c&utm_content=x&utm_medium=affiliates&utm_source=an_1&utm_term=t"
+    sets = json.dumps([{"set_no": 1, "links": [{"name": "A", "url": long1}, {"name": "B", "url": "https://s.shopee.vn/B2"}]}])
+    db.set_link("ML", "1.1", "https://s.shopee.vn/ZZ", "A", "A", "", sets)
+    assert pub._main_link({"page_folder": "ML", "code": "1.1"}) == long1      # link dài: giữ nguyên như lúc nhập
+    sets2 = json.dumps([{"set_no": 1, "links": [{"name": "A", "url": "https://s.shopee.vn/A1"}]}])
+    db.set_link("ML", "1.2", "https://s.shopee.vn/A1", "A", "A", "", sets2, False, long1)
+    assert pub._main_link({"page_folder": "ML", "code": "1.2"}) == long1      # s.shopee.vn: dùng link đầy đủ đã đổi
+
+
 if __name__ == "__main__":
     n = 0
     try:
@@ -387,3 +399,4 @@ if __name__ == "__main__":
         print(f"{n} test PASS")
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
+

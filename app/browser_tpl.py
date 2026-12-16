@@ -129,6 +129,8 @@ def compile_steps(events: list[dict[str, Any]], link_name: str) -> list[dict[str
             if not _name(base):
                 continue                     # bấm chỗ trống / không có chữ: không phải 1 bước
             st = {"kind": "click", **base}
+            if bp.AI_RE.search(_name(base)) and base["role"] in ("switch", "checkbox"):
+                st = {**dict(bp.AI_STEP)}        # bật công tắc "Thêm nhãn AI": bước bật (không bấm đảo công tắc)
             if steps and steps[-1]["kind"] == "click" and _same_target(steps[-1], st):
                 continue
             steps.append(st)
@@ -164,6 +166,8 @@ def compile_steps(events: list[dict[str, Any]], link_name: str) -> list[dict[str
 def describe(st: dict[str, Any]) -> str:
     n = _name(st) or st.get("placeholder") or st.get("near") or st.get("role") or "?"
     where = f" (trong cửa sổ \"{st['dialog']}\")" if st.get("dialog") and st["dialog"] != "dialog" else ""
+    if st["kind"] == "ai_label":
+        return "Bật công tắc \"Thêm nhãn AI\" ở màn hình Chia sẻ"
     if st["kind"] == "upload":
         return f"Bấm \"{n}\" rồi chọn clip"
     if st["kind"] == "caption":
@@ -187,6 +191,8 @@ def check(steps: list[dict[str, Any]]) -> list[str]:
         miss.append("bấm Tùy chỉnh")
     if not any(s.get("value") == "{main_link}" for s in steps):
         miss.append("nhập link Shopee chính vào ô URL")
+    if not any(s["kind"] == "ai_label" for s in steps):
+        miss.append("bật nhãn AI")
     if not any(s.get("submit") for s in steps):
         miss.append("bấm Đăng")
     return miss
@@ -198,9 +204,32 @@ def get(folder: str) -> dict[str, Any] | None:
         return None
     try:
         t = json.loads(raw)
-        return t if t.get("steps") else None
     except Exception:
         return None
+    if not t.get("steps"):
+        return None
+    steps = with_ai_step(t["steps"])
+    if steps is not t["steps"]:      # mẫu cũ chưa có bước bật nhãn AI -> cập nhật luôn, không giữ mẫu thiếu bước
+        t["steps"], t["upgraded_ai"] = steps, db.now_iso()
+        db.set_state(KEY.format(folder=folder), json.dumps(t, ensure_ascii=False))
+        log.info("BROWSER_TPL_ADD_AI_STEP folder=%s steps=%d", folder, len(steps))
+    return t
+
+
+def with_ai_step(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mẫu có bước Đăng mà chưa có bước bật nhãn AI: thêm "Tiếp" (nếu sau Lưu chưa có) + "Bật nhãn AI" ngay trước Đăng.
+    Trả về chính danh sách cũ nếu không cần đổi."""
+    from . import browser_post as bp
+    if any(x.get("kind") == "ai_label" for x in steps):
+        return steps
+    sub = next((i for i, x in enumerate(steps) if x.get("submit")), -1)
+    if sub < 0:
+        return steps
+    save_i = max([i for i, x in enumerate(steps[:sub]) if x.get("kind") == "click" and bp.SAVE_RE.search(_name(x))],
+                 default=-1)
+    has_next = any(x.get("kind") == "click" and bp.NEXT_RE.search(_name(x)) for x in steps[save_i + 1:sub])
+    add = ([] if has_next else [{**bp.AI_STEP, "kind": "click", "role": "button", "label": "", "text": "Tiếp"}])
+    return steps[:sub] + add + [dict(bp.AI_STEP)] + steps[sub:]
 
 
 def save(folder: str, steps: list[dict[str, Any]], via_id: str = "") -> dict[str, Any]:
@@ -225,7 +254,7 @@ def summary(folder: str) -> dict[str, Any]:
 # Lần đăng qua trình duyệt đầu tiên thành công (tool tự tìm nút) được lưu làm mẫu CHUNG cho mọi Page: chỉ thứ tự
 # các bước + chữ / nhãn của nút và ô. Caption / link / tên liên kết là chỗ trống - mỗi Page điền đúng của Page đó.
 SHARED = "_shared"
-REQUIRED = ("upload", "caption", "custom", "{main_link}", "{link_name}", "save", "submit")
+REQUIRED = ("upload", "caption", "custom", "{main_link}", "{link_name}", "save", "ai_label", "submit")
 
 
 def learned_ok(steps: list[dict[str, Any]]) -> bool:
@@ -240,6 +269,10 @@ def learned_ok(steps: list[dict[str, Any]]) -> bool:
             have.add("custom")
         if x["kind"] == "click" and bp.SAVE_RE.search(n):
             have.add("save")
+        if x["kind"] == "click" and bp.NEXT_RE.search(n):
+            have.add("next")
+        if x["kind"] == "ai_label":
+            have.add("ai_label")
         if x.get("submit"):
             have.add("submit")
         if x["kind"] == "fill" and x.get("value") in ("{main_link}", "{link_name}"):

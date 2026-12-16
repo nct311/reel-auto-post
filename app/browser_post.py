@@ -68,6 +68,8 @@ CAPTION_PH_RE = re.compile(r"Cho người xem biết|mô tả thước phim|Desc
 URL_PH_RE = re.compile(r"URL|https?://|Dán liên kết|Nhập liên kết|Paste (a )?link|Enter (a )?link", re.I)
 LINK_NAME = "Link giảm 20%"
 AI_RE = re.compile(r"Thêm nhãn AI|nhãn AI|AI label|Add AI label", re.I)
+AI_STEP = {"kind": "ai_label", "role": "switch", "label": "Thêm nhãn AI", "placeholder": "", "text": "", "dialog": "",
+           "tag": "", "title": "", "near": "", "editable": False}
 PRODUCT_ADDED_RE = re.compile(r"Đã thêm sản phẩm liên kết tiếp thị|affiliate product(s)? added", re.I)
 
 # lỗi TRƯỚC khi bấm Đăng -> publisher đăng qua API thay thế
@@ -86,10 +88,12 @@ BANNER_STOP = "BANNER_FAILED_PAGE_STOPS"
 UNCONFIRMED = "BROWSER_POST_UNCONFIRMED"
 # mẫu thao tác / dừng ở bước caption (16/12/2026) - TRƯỚC khi bấm Đăng
 TPL_STEP = "TEMPLATE_STEP_NOT_FOUND"
+AI_MISSING = "AI_LABEL_SWITCH_NOT_FOUND"      # không thấy / không bật được công tắc "Thêm nhãn AI": KHÔNG đăng bài
 USER_CANCEL = "BROWSER_USER_CANCELLED"
 WAIT_TIMEOUT = "BROWSER_WAIT_USER_TIMEOUT"
 
 REASON = {
+    AI_MISSING: "không thấy (hoặc không bật được) công tắc \"Thêm nhãn AI\" ở màn hình Chia sẻ - tool không đăng bài này",
     TPL_STEP: "không làm được 1 bước trong mẫu thao tác của Page (giao diện Facebook có thể đã đổi - làm lại thao tác mẫu)",
     USER_CANCEL: "dừng ở bước caption chờ bạn thao tác tiếp, bài này đã dừng",
     WAIT_TIMEOUT: "dừng ở bước caption chờ bạn thao tác tiếp nhưng hết thời gian chờ, bài này đã dừng",
@@ -102,7 +106,7 @@ REASON = {
     NO_BROWSER: "máy không mở được Chrome / Chromium đóng kèm / Edge để đăng qua trình duyệt (bản cài thiếu Chromium thì "
                 "tải bản Setup mới cài đè)",
     NO_AFFIL: "đã dán link Shopee chính vào caption nhưng Facebook không nhận diện link: không nhảy ra giỏ hàng / biểu ngữ "
-              "sản phẩm, không hiện nút Tùy chỉnh bên trái khung đăng Reel",
+              "sản phẩm, không hiện nút Tùy chỉnh bên trái khung đăng Reel (tool không tự đổi sang link rút gọn)",
     LINK_NOT_OK: "nhập link Shopee chính vào ô URL nhưng không thấy dấu tích xanh xác nhận link hợp lệ",
     BANNER_UI: "không tìm thấy nút / ô để gắn biểu ngữ sản phẩm trên giao diện Facebook (đã tìm theo chữ hiển thị)",
     BANNER_STOP: "chưa gắn được biểu ngữ sản phẩm và Page đặt \"dừng hẳn\" khi lỗi đăng qua trình duyệt",
@@ -1076,7 +1080,8 @@ def _banner(pg: Any, shot: Callable[[Any, str], None], main_link: str, link_name
         line = _visible(pg.get_by_text(AFFIL_RE)) is not None
         return False, NO_AFFIL, (f"bước chờ dòng tùy chỉnh: đã dán caption có link chính, chờ {wait} giây " + (
             "thấy dòng \"Bạn đang chia sẻ liên kết tiếp thị?\" nhưng không thấy nút \"Tùy chỉnh\" ở dòng đó" if line else
-            "Facebook không nhận diện link / không hiện dòng \"Bạn đang chia sẻ liên kết tiếp thị? ... Tùy chỉnh\""))
+            "Facebook không nhận diện link / không hiện dòng \"Bạn đang chia sẻ liên kết tiếp thị? ... Tùy chỉnh\"")
+            + f" (link trên caption: {_short_url(main_link)} - tool không tự đổi sang link rút gọn)")
     shot(pg, "thay_nut_tuy_chinh")
     learn = learn if learn is not None else []
     learn.append(_desc(btn, "click", "Tùy chỉnh"))
@@ -1150,6 +1155,13 @@ def _url_tick(dlg: Any, url_in: Any) -> Any | None:
         if hit is not None:
             return hit
     return None
+
+
+def _short_url(u: str) -> str:
+    """Link để ghi Lịch sử: chỉ host + đường dẫn (không ghi tham số tiếp thị)."""
+    from urllib.parse import urlsplit
+    p = urlsplit(u or "")
+    return f"{p.hostname or ''}{p.path}" if p.hostname else "(chưa có link)"
 
 
 def _switch_on(el: Any) -> bool | None:
@@ -1413,6 +1425,15 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     head = f"mẫu bước {i + 1}/{len(tpl_steps)} ({bt.describe(stp)})"
                     wait = 600 if stp.get("submit") else (120 if NEXT_RE.search(nm) else
                                                           (int(s.get("browser_cart_wait_sec", 60)) if CUSTOM_RE.search(nm) else 60))
+                    if stp["kind"] == "ai_label":               # mẫu: bật công tắc "Thêm nhãn AI" ở màn hình Chia sẻ
+                        if not s.get("ai_label_param", True):
+                            return "", ""                        # chủ shop tắt nhãn AI trong Cài đặt
+                        miss_ai = _ensure_ai_label(pg)
+                        if miss_ai:
+                            return AI_MISSING, f"{head}: {miss_ai}"
+                        out["ai_label"] = True
+                        shot(pg, f"mau_{i + 1:02d}_bat_nhan_ai")
+                        return "", ""
                     if stp["kind"] == "upload" and not nm:      # mẫu: ô chọn file có sẵn trên khung đăng
                         try:
                             pg.locator("input[type=file]").first.set_input_files(clip_file)
@@ -1428,7 +1449,8 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     if el is None and CUSTOM_RE.search(nm) and _visible(pg.get_by_text(AFFIL_RE)) is None:
                         # không phải mẫu hỏng: Facebook không nhận diện link chính (không hiện dòng tùy chỉnh)
                         return NO_AFFIL, (f"{head}: đã dán caption có link chính, chờ {wait} giây Facebook không hiện dòng "
-                                          "\"Bạn đang chia sẻ liên kết tiếp thị? ... Tùy chỉnh\"")
+                                          "\"Bạn đang chia sẻ liên kết tiếp thị? ... Tùy chỉnh\" (link trên caption: "
+                                          f"{_short_url(main_link)} - tool không tự đổi sang link rút gọn)")
                     if el is None:
                         return TPL_STEP, f"{head}: chờ {wait} giây không thấy " + ("ô" if stp["kind"] in ("fill", "caption") else "nút") \
                             + (f" \"{nm}\"" if nm else "") + (f" trong cửa sổ \"{stp['dialog']}\"" if stp.get("dialog") else "")
@@ -1475,10 +1497,10 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                             if left:
                                 return TPL_STEP, f"{head}: video vẫn chưa tải lên xong ({left}) - chưa bấm"
                         if stp.get("submit"):
-                            if s.get("ai_label_param", True):
+                            if s.get("ai_label_param", True):   # kiểm lại ngay trước Đăng (công tắc phải đang bật)
                                 miss_ai = _ensure_ai_label(pg)
                                 if miss_ai:
-                                    return UI_CHANGED, f"{head}: {miss_ai}"
+                                    return AI_MISSING, f"{head}: {miss_ai}"
                                 out["ai_label"] = True
                             out["banner_seen"] = _visible(pg.get_by_text(PRODUCT_ADDED_RE)) is not None
                             shot(pg, "truoc_khi_dang")
@@ -1513,8 +1535,9 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     if s.get("ai_label_param", True):
                         miss_ai = _ensure_ai_label(pg)     # bật nhãn AI cho Reel trước khi Đăng
                         if miss_ai:
-                            return fail(pg, UI_CHANGED, miss_ai)
+                            return fail(pg, AI_MISSING, miss_ai)
                         out["ai_label"] = True
+                        learn.append(dict(AI_STEP))        # mẫu: Tiếp -> bật nhãn AI -> Đăng
                     out["banner_seen"] = (_visible(pg.get_by_text(PRODUCT_ADDED_RE)) is not None
                                           or _visible(pg.get_by_text(re.compile(re.escape(link_name), re.I))) is not None)
                     shot(pg, "truoc_khi_dang")
@@ -1622,8 +1645,8 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                     if tpl_steps:
                         from . import browser_tpl as bt
                         cap_i = bt.caption_index(tpl_steps)
-                        rest = [(i, x) for i, x in enumerate(tpl_steps) if i > cap_i and x["kind"] == "click"
-                                and (NEXT_RE.search(bt._name(x)) or x.get("submit"))]
+                        rest = [(i, x) for i, x in enumerate(tpl_steps) if i > cap_i and (x["kind"] == "ai_label" or (
+                                x["kind"] == "click" and (NEXT_RE.search(bt._name(x)) or x.get("submit"))))]
                     if rest and any(x.get("submit") for _, x in rest):
                         for i, stp in rest:
                             if NEXT_RE.search(stp.get("label") or stp.get("text") or "") and _find_button(pg, NEXT_RE) is None:
