@@ -64,6 +64,11 @@ class Loc:
     def input_value(self):
         return getattr(self, "val", "")
 
+    def get_attribute(self, name):
+        if self.key == "ai" and name == "aria-checked":     # công tắc "Thêm nhãn AI" (màn hình Cài đặt trước Đăng)
+            return "true" if FB.get("ai_on") else "false"
+        return None
+
     def fill(self, v):
         self.val = v
         LOG.append(("fill", self.key, v))
@@ -229,6 +234,8 @@ class Page:
 
     def get_by_role(self, role, name=None):
         p = _pat(name)
+        if role == "switch" and "nhãn AI" in p:
+            return Loc("ai", 0 if FB.get("no_ai_switch") else 1, on_click=lambda: FB.__setitem__("ai_on", True))
         if role == "dialog":
             return Dialog("dialog", lambda: 0 if FB.get("new_ui") else (1 if FB.get("dialog") else 0))
         if "Thêm video" in p:
@@ -246,6 +253,8 @@ class Page:
 
     def get_by_text(self, pat):
         p = _pat(pat)
+        if "Đã thêm sản phẩm" in p:       # màn hình Cài đặt: "Đã thêm sản phẩm liên kết tiếp thị"
+            return Loc("added", 1 if FB.get("added") else 0)
         if "liên kết tiếp thị" in p:
             return Loc("affil", 1 if FB.get("affil") else 0)
         if "Tùy chỉnh" in p and FB.get("custom_right"):
@@ -398,7 +407,9 @@ def test_4_publisher_browser_caption_has_main_link_and_banner_marked():
         j = _job("p1")
         pub._browser_try(j, PAGE, "clip.mp4", j["caption"], S, "tok", "v27.0", 30)
         assert AFTER == ["r_new"]
-        assert SEEN["main_link"] == MAIN and SEEN["cap"].split("\n")[1] == "Link mua giảm 20%: " + MAIN   # dòng 2 = link chính
+        # 16/12/2026: link chính trên caption = link đầu Set 1 đúng như đã dán (s.shopee.vn), không đổi sang link dài
+        assert SEEN["main_link"] == "https://s.shopee.vn/X1" and SEEN["cap"].split("\n")[1] == "Link mua giảm 20%: https://s.shopee.vn/X1"
+        assert "shopee.vn/product" not in SEEN["cap"]
         assert SEEN["link_name"] == "Link giảm 20%" and SEEN["on_fail"] == "post"      # mặc định vẫn đăng
         j = db.get_job("p1")
         info = pub.cart_info(j)

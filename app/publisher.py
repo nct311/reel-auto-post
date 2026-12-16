@@ -543,9 +543,24 @@ def _find_new_reel(page_id: str, token: str, version: str, timeout: int, before:
 
 
 def _main_link(job: dict[str, Any], lk: dict[str, Any] | None = None) -> str:
-    """Link Shopee chính của bài (link dài shopee.vn nếu đã đổi được, không thì link đã dán)."""
+    """Link chính trên caption (16/12/2026, chủ shop chốt): link ĐẦU TIÊN của Set 1 - đúng link rút gọn s.shopee.vn
+    đã dán (giống comment đầu tiên), KHÔNG đổi sang link dài shopee.vn/product/...?utm_.... Link đã dán là link dài thì
+    giữ nguyên + ghi Lịch sử: tool không tự rút gọn được (cần lấy link s.shopee.vn từ Shopee Affiliate)."""
+    from . import linkdoc, shopee
     lk = lk if lk is not None else (db.get_link(job["page_folder"], job["code"]) or {})
-    return str(lk.get("caption_url") or lk.get("url") or "")
+    link = ""
+    try:
+        sets = sorted(linkdoc.stored_sets(lk), key=lambda x: int(x.get("set_no") or 0)) if lk.get("url") else []
+        first = next((x for x in sets if x.get("links")), None)
+        link = str(first["links"][0]["url"]) if first else ""
+    except Exception:
+        link = ""
+    link = link or str(lk.get("url") or "")
+    if link and not shopee.is_short(link) and job.get("id"):
+        db.add_event(job["id"], job.get("status") or POSTING, job.get("step") or "",
+                     "Link đầu tiên của Set 1 là link dài (không phải s.shopee.vn) - tool không tự rút gọn được, caption "
+                     "dùng nguyên link đã dán. Muốn caption có link rút gọn thì dán link s.shopee.vn lấy từ Shopee Affiliate.")
+    return link
 
 
 def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap: str, s: dict[str, Any],
@@ -613,12 +628,15 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
                  "thành công tiếp theo sẽ thành mẫu mới")
         db.add_event(job["id"], POSTING, "BROWSER", broke)
         log.warning("BROWSER_SHARED_TPL_BROKEN job=%s page=%s %s", job["id"], job["page_folder"], r["message"][:120])
-    if r["ok"] and r.get("learned") and browser_tpl.learned_ok(r["learned"]) and not browser_tpl.shared_usable():
-        browser_tpl.save_shared(r["learned"], str(page.get("page_name") or job["page_folder"]),
-                                str((browser_post.via_for_page(page) or {}).get("id") or ""))
-        db.add_event(job["id"], POSTING, "BROWSER", f"Đã lưu lần chạy thành công này làm mẫu chung ({len(r['learned'])} "
-                                                    "bước) - các lần đăng sau của mọi Page làm theo đúng thứ tự này")
-        log.info("BROWSER_SHARED_TPL_SAVED job=%s page=%s steps=%d", job["id"], job["page_folder"], len(r["learned"]))
+    # Lần chạy đầu (chưa có mẫu): mẫu chỉ lưu SAU KHI bài đăng thành công và có post_id (xem cuối hàm)
+    learned = r.get("learned") if (r["ok"] and r.get("learned") and browser_tpl.learned_ok(r["learned"])) else None
+
+    def no_template(why: str) -> None:
+        if first:
+            db.add_event(job["id"], POSTING, "BROWSER", f"Chưa lưu mẫu chung: {why}")
+            log.info("BROWSER_SHARED_TPL_NOT_SAVED job=%s page=%s %s", job["id"], job["page_folder"], why[:100])
+    if not r["submitted"]:
+        no_template("bài chưa đăng thành công qua trình duyệt")
     if not r["submitted"] and r["code"] in (browser_post.USER_CANCEL, browser_post.WAIT_TIMEOUT):
         log.warning("BROWSER_WAIT_USER_STOP job=%s page=%s code=%s", job["id"], job["page_folder"], r["code"])
         return _set(job, HELD, error_code=r["code"],
@@ -651,7 +669,9 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
         return None
     if r.get("manual"):
         cs = f"{CART_MANUAL}:{'seen' if r.get('manual_seen') else 'unseen'}"
-        db.add_event(job["id"], POSTING, "BROWSER", "Bạn bấm Tiếp trong tool - tool bấm Tiếp và Đăng (biểu ngữ do bạn tự gắn)")
+        db.add_event(job["id"], POSTING, "BROWSER", r["message"] if r.get("user_posted") else
+                     "Bạn bấm Tiếp trong tool - tool bấm Tiếp và Đăng (biểu ngữ do bạn tự gắn)"
+                     + (", đã bật nhãn AI" if r.get("ai_label") else ""))
     elif r["banner"]:
         cs = CART_TPL if r.get("mode") == "template" else CART_BROWSER
         if shared:
@@ -662,6 +682,7 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
     db.update_job(job["id"], cart_status=cs)
     job["cart_status"] = cs
     if not vid:
+        no_template("bài chưa đăng thành công (chưa thấy Reel mới / chưa có post_id)")
         return _set(job, NEEDS_CHECK, error_code=r["code"] if not r["ok"] else "BROWSER_REEL_NOT_FOUND",
                     error_message="Đã bấm Đăng qua trình duyệt nhưng chưa thấy Reel mới của Page qua API"
                                   + (f" ({r['message']})" if not r["ok"] else "")
@@ -669,7 +690,25 @@ def _browser_try(job: dict[str, Any], page: dict[str, Any], clip_file: str, cap:
                                     "(tool không tự đăng lại để tránh 2 Reel).")
     _set(job, POSTING, step="FINISHED", video_id=vid, msg=f"Đăng qua trình duyệt xong - Reel {vid}")
     job["video_id"] = vid
-    return _after_finish(job, s, token)
+    res = _after_finish(job, s, token)
+    if first:
+        post_id = (db.get_job(job["id"]) or {}).get("post_id") or (res or {}).get("post_id")
+        if not post_id:
+            no_template("bài chưa đăng thành công (tool chưa nhận được post_id)")
+        elif not learned:
+            no_template("không ghi được đủ các bước Tùy chỉnh / URL / Tên liên kết / Lưu bạn đã làm trên cửa sổ Facebook"
+                        if r.get("manual") else "lần chạy này không đủ các bước để làm mẫu")
+        elif browser_tpl.shared_usable():
+            pass
+        else:
+            t = browser_tpl.save_shared(learned, str(page.get("page_name") or job["page_folder"]),
+                                        str((browser_post.via_for_page(page) or {}).get("id") or ""))
+            db.add_event(job["id"], POSTING, "BROWSER",
+                         f"Đã lưu lần chạy thành công này làm mẫu chung ({len(learned)} bước, Page "
+                         f"{t['page']}, lúc {t['saved_at'][:16]}) - các lần đăng sau của mọi Page làm theo đúng thứ tự này")
+            log.info("BROWSER_SHARED_TPL_SAVED job=%s page=%s steps=%d post=%s", job["id"], job["page_folder"],
+                     len(learned), post_id)
+    return res
 
 
 def _long_link_caption(job: dict[str, Any], cap: str) -> str:

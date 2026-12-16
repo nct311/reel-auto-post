@@ -67,6 +67,8 @@ CAPTION_LABEL_RE = re.compile(r"^\s*(Mô tả|Description)\b", re.I)
 CAPTION_PH_RE = re.compile(r"Cho người xem biết|mô tả thước phim|Describe your reel|Tell viewers", re.I)
 URL_PH_RE = re.compile(r"URL|https?://|Dán liên kết|Nhập liên kết|Paste (a )?link|Enter (a )?link", re.I)
 LINK_NAME = "Link giảm 20%"
+AI_RE = re.compile(r"Thêm nhãn AI|nhãn AI|AI label|Add AI label", re.I)
+PRODUCT_ADDED_RE = re.compile(r"Đã thêm sản phẩm liên kết tiếp thị|affiliate product(s)? added", re.I)
 
 # lỗi TRƯỚC khi bấm Đăng -> publisher đăng qua API thay thế
 NOT_LOGGED_IN = "FB_NOT_LOGGED_IN"
@@ -1150,6 +1152,38 @@ def _url_tick(dlg: Any, url_in: Any) -> Any | None:
     return None
 
 
+def _switch_on(el: Any) -> bool | None:
+    try:
+        v = el.get_attribute("aria-checked")
+        if v in ("true", "false"):
+            return v == "true"
+    except Exception:
+        pass
+    try:
+        return bool(el.is_checked())
+    except Exception:
+        return None
+
+
+def _ensure_ai_label(pg: Any) -> str:
+    """Màn hình Cài đặt (sau Tiếp): bật công tắc "Thêm nhãn AI" trước khi Đăng. '' = đã bật, ngược lại là chỗ không được."""
+    def find() -> Any | None:
+        return _first_visible([lambda: pg.get_by_role("switch", name=AI_RE), lambda: pg.get_by_role("checkbox", name=AI_RE),
+                               lambda: pg.get_by_text(AI_RE).locator(
+                                   "xpath=ancestor::div[.//*[@role='switch' or @type='checkbox']][1]").locator(
+                                   "[role=switch], input[type=checkbox]")])
+    sw = _wait_for(find, 20, 1)
+    if sw is None:
+        return "bước bật nhãn AI: không thấy công tắc \"Thêm nhãn AI\" trên màn hình trước khi Đăng"
+    if _switch_on(sw) is True:
+        return ""
+    sw.click()
+    _pause()
+    if _wait_for(lambda: _switch_on(find() or sw) is True, 10, 1):
+        return ""
+    return "bước bật nhãn AI: đã bấm công tắc \"Thêm nhãn AI\" nhưng công tắc vẫn chưa bật"
+
+
 def _value(el: Any) -> str:
     try:
         return str(el.input_value() or "").strip()
@@ -1441,6 +1475,12 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                             if left:
                                 return TPL_STEP, f"{head}: video vẫn chưa tải lên xong ({left}) - chưa bấm"
                         if stp.get("submit"):
+                            if s.get("ai_label_param", True):
+                                miss_ai = _ensure_ai_label(pg)
+                                if miss_ai:
+                                    return UI_CHANGED, f"{head}: {miss_ai}"
+                                out["ai_label"] = True
+                            out["banner_seen"] = _visible(pg.get_by_text(PRODUCT_ADDED_RE)) is not None
                             shot(pg, "truoc_khi_dang")
                             if on_submit:
                                 on_submit()      # ghi mốc "đã bấm Đăng" TRƯỚC khi bấm
@@ -1470,6 +1510,13 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                         _find_button(pg, POST_RE)), 600, 5)   # chờ Facebook xử lý xong video
                     if not post_btn:
                         return fail(pg, UI_CHANGED, "bước Đăng: chờ 10 phút không thấy nút \"Đăng\" bấm được")
+                    if s.get("ai_label_param", True):
+                        miss_ai = _ensure_ai_label(pg)     # bật nhãn AI cho Reel trước khi Đăng
+                        if miss_ai:
+                            return fail(pg, UI_CHANGED, miss_ai)
+                        out["ai_label"] = True
+                    out["banner_seen"] = (_visible(pg.get_by_text(PRODUCT_ADDED_RE)) is not None
+                                          or _visible(pg.get_by_text(re.compile(re.escape(link_name), re.I))) is not None)
                     shot(pg, "truoc_khi_dang")
                     learn.append(_desc(post_btn, "click", "Đăng", submit=True))
                     if on_submit:
@@ -1552,6 +1599,20 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                         return fail(pg if ans != "closed" else None, code_, why_)
                     seen = _visible(pg.get_by_text(re.compile(re.escape(link_name), re.I))) is not None
                     out.update(manual=True, manual_seen=seen, banner=False, cart=False)
+                    in_composer = (_visible(pg.get_by_text(COMPOSER_RE)) is not None or _find_button(pg, NEXT_RE) is not None
+                                   or _find_button(pg, POST_RE) is not None)
+                    if not in_composer:
+                        # cửa sổ không còn ở khung Tạo thước phim: có thể bạn đã tự bấm Đăng trên Facebook. Tool không
+                        # bấm gì thêm và coi như ĐÃ đăng -> publisher tìm Reel mới, KHÔNG đăng lại qua API (tránh 2 Reel).
+                        shot(pg, "khong_con_khung_dang")
+                        if on_submit:
+                            on_submit()
+                        out.update(submitted=True, user_posted=True, code=UNCONFIRMED,
+                                   message="Khi bạn bấm Tiếp trong tool, cửa sổ Facebook không còn ở khung Tạo thước phim "
+                                           "(có thể bạn đã tự bấm Đăng trên Facebook) - tool không bấm gì thêm và không đăng "
+                                           "lại qua API")
+                        log.warning("BROWSER_USER_POSTED_SELF job=%s page=%s", job["id"], page.get("page_name"))
+                        return out
                     k_pre = len(learn)
                     if record_first:
                         out["rec_steps"] = _user_banner_steps(rec_events, link_name)
@@ -1579,9 +1640,11 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 if not ok:
                     return fail(pg, UNCONFIRMED, "không thấy thông báo đăng xong")
                 if out.get("manual"):
+                    out["manual_seen"] = bool(out.get("manual_seen") or out.get("banner_seen"))
                     msg = (f"Đã đăng qua trình duyệt - dừng ở bước caption, bạn tự gắn biểu ngữ trên cửa sổ Facebook rồi bấm Tiếp"
-                           + (f" (tool thấy chữ \"{link_name}\" trên khung đăng trước khi Đăng)." if out.get("manual_seen")
-                              else f" (tool KHÔNG thấy chữ \"{link_name}\" trên khung đăng - mở Reel kiểm tra biểu ngữ)."))
+                           + (" (tool thấy \"Đã thêm sản phẩm liên kết tiếp thị\" / tên liên kết trước khi Đăng)." if out["manual_seen"]
+                              else f" (tool KHÔNG thấy sản phẩm liên kết trên khung đăng - mở Reel kiểm tra biểu ngữ).")
+                           + (" Đã bật nhãn AI." if out.get("ai_label") else ""))
                 else:
                     msg = ("Đã đăng qua trình duyệt" + ((" theo mẫu chung" if (tpl or {}).get("source") == "first_success"
                                                          else " theo mẫu thao tác của Page") if tpl_steps else "")
@@ -1590,7 +1653,7 @@ def post_reel(job: dict[str, Any], page: dict[str, Any], clip_file: str, caption
                 out.update(ok=True, code="BROWSER_POSTED", message=msg)
                 if not tpl_steps and not out.get("manual") and out["banner"]:
                     out["learned"] = learn           # lần chạy thành công (tự tìm nút) -> publisher lưu mẫu chung
-                elif record_first and out.get("manual") and out.get("manual_seen") and out.get("rec_steps"):
+                elif record_first and out.get("manual") and out.get("rec_steps"):
                     # lần chạy đầu tiên: tool tải clip + caption, chủ shop gắn biểu ngữ, tool Tiếp + Đăng -> mẫu
                     out["learned"] = learn[:k_pre] + out["rec_steps"] + learn[k_pre:]
                 log.info("BROWSER_POSTED job=%s page=%s", job["id"], page.get("page_name"))

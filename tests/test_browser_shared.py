@@ -14,15 +14,19 @@ from app import browser_tpl as bt
 from app import db
 from app import publisher as pub
 
-FB, LOG, PAGE, MAIN, S = T.FB, T.LOG, T.PAGE, T.MAIN, T.S
+FB, LOG, PAGE, S = T.FB, T.LOG, T.PAGE, T.S
+MAIN = "https://s.shopee.vn/X1"            # link chính = link đầu Set 1 đúng như đã dán (16/12/2026)
 PAGE2 = {"drive_folder": "17. Nang Tho", "page_name": "NANG THO", "page_id": "222", "enabled": True, "browser_cart": True}
-MAIN2 = "https://shopee.vn/product/9/9"
+MAIN2 = "https://s.shopee.vn/Y2"
 db.set_link(PAGE2["drive_folder"], "12.12.2", "https://s.shopee.vn/Y2", "Váy", "Váy", "", "[]")
-db._q("UPDATE post_links SET caption_url=? WHERE page_folder=? AND code=?", (MAIN2, PAGE2["drive_folder"], "12.12.2"))
+db._q("UPDATE post_links SET caption_url=? WHERE page_folder=? AND code=?", ("https://shopee.vn/product/9/9?utm_source=x",
+                                                                         PAGE2["drive_folder"], "12.12.2"))
 VIAS = {"111": {"id": "v1", "name": "Via 1"}, "222": {"id": "v2", "name": "Via 2"}}
 bp.via_for_page = lambda page: VIAS[str(page.get("page_id"))]
 CALLS = []
 _orig_post = bp.post_reel
+# Meta giả: Reel mới xuất hiện sau khi trình duyệt bấm Đăng
+T.meta.page_reel_ids = lambda *a, **k: (["r_new"] if ("click", "post") in LOG else []) + ["r_old"]
 
 # ---- trình duyệt giả: ghi sự kiện (expose_binding) + chữ "Link giảm 20%" hiện trên khung đăng ----
 T.Ctx.expose_binding = lambda self, name, cb: FB.__setitem__("rec_cb", cb)
@@ -47,6 +51,16 @@ def _dlg_placeholder(self, pat):
 
 
 T.Dialog.get_by_placeholder = _dlg_placeholder
+_role = T.Page.get_by_role
+
+
+def _get_by_role(self, role, name=None):
+    if FB.get("gone") and name is not None and any(w in T._pat(name) for w in ("Đăng", "Tiếp")):
+        return T.Loc("gone", 0)          # cửa sổ đã về trang chủ: không còn nút Tiếp / Đăng
+    return _role(self, role, name)
+
+
+T.Page.get_by_role = _get_by_role
 DLG = "Thêm liên kết sản phẩm"
 USER = [   # chủ shop tự làm trên cửa sổ lúc dừng ở caption
     {"kind": "click", "role": "link", "text": "Tùy chỉnh", "tag": "span"},
@@ -74,7 +88,15 @@ def _start(**flags):
     FB.clear(); FB.update({"logged_in": True, "affil": True, **flags}); LOG.clear(); CALLS.clear()
     db.set_state("browser_login:v1", db.now_iso()); db.set_state("browser_login:v2", db.now_iso())
     T.REELS[0] = ["r_old"]
-    pub._after_finish = lambda job, s, token: job
+    pub._after_finish = _after
+
+
+def _after(job, s, token):
+    """Meta giả: có post_id (bài đăng thành công) trừ khi FB["no_post_id"]."""
+    if not FB.get("no_post_id"):
+        db.update_job(job["id"], post_id="111_" + job["id"])
+        job = {**job, "post_id": "111_" + job["id"]}
+    return job
 
 
 def _call(jid, page):
@@ -91,7 +113,7 @@ def _go(jid, page, **flags):
     return _call(jid, page)
 
 
-def _first(jid, page, user=USER, named=True, answer="next", **flags):
+def _first(jid, page, user=USER, named=True, answer="next", gone=False, **flags):
     """Lần chạy đầu: chạy nền, chờ tool dừng ở caption, giả lập chủ shop thao tác, rồi bấm Tiếp / Hủy trong tool."""
     _start(**flags)
     th = threading.Thread(target=lambda: _call(jid, page), daemon=True)
@@ -105,6 +127,7 @@ def _first(jid, page, user=USER, named=True, answer="next", **flags):
     for ev in user:
         FB["rec_cb"](None, dict(ev))
     FB["named"] = named
+    FB["gone"] = gone
     bp.answer_wait(jid, answer)
     th.join(15)
 
@@ -148,6 +171,7 @@ def test_3_other_page_uses_her_daily_look_template_with_own_data():
     c = CALLS[0]
     assert c["tpl"] and not c["stop"] and c["page"] == "NANG THO" and c["via"] == "v2" and c["clip"] == "clip_222.mp4"
     assert c["main"] == MAIN2 and MAIN2 in c["cap"] and MAIN not in c["cap"] and c["cap"].count("shopee.vn") == 1
+    assert "shopee.vn/product" not in c["cap"] and "utm_" not in c["cap"]          # không dùng link dài
     assert ("fill", "url", MAIN2) in LOG and ("click", "post") in LOG
     assert "theo mẫu chung" in _events("s3") and "Her Daily look" in _events("s3")
     assert db.get_state("browser_tpl:_shared") == before
@@ -183,15 +207,57 @@ def test_6_affiliate_not_recognized_is_not_template_breakage():
     assert bt.shared_usable() is not None and "hỏng" not in _events("s7") and ("click", "post") not in LOG
 
 
-def test_7_first_run_cancel_or_name_not_seen_never_saved():
+def test_7_first_run_not_saved_without_success_or_post_id():
     bt.delete(bt.SHARED)
     _first("s8", PAGE, answer="cancel")
     assert bt.shared() is None and db.get_job("s8")["status"] == pub.HELD
-    _first("s9", PAGE, named=False)                        # không thấy "Link giảm 20%" trên khung đăng
-    assert bt.shared() is None
+    assert "Chưa lưu mẫu chung: bài chưa đăng thành công" in _events("s8")
+    _first("s9", PAGE, no_post_id=True)                    # đăng xong nhưng không nhận được post_id
+    assert bt.shared() is None and "Chưa lưu mẫu chung" in _events("s9") and "post_id" in _events("s9")
+    assert "Đã lưu" not in _events("s9")
+    _first("s9b", PAGE, named=False)                       # không thấy đúng chữ tên liên kết: vẫn lưu khi có post_id
+    assert bt.shared() is not None
+    bt.delete(bt.SHARED)
     _first("s10", PAGE, user=[x for x in USER if x.get("label") != "URL"])    # Facebook tự điền URL: chủ shop không gõ
     t = bt.shared()
     assert t and [x.get("value") for x in t["steps"] if x["kind"] == "fill"] == ["{main_link}", "{link_name}"]
+
+
+def test_7b_user_posted_on_facebook_never_posts_again_via_api():
+    bt.delete(bt.SHARED)
+    api = []
+    old = pub.meta.reels_start
+    pub.meta.reels_start = lambda *a, **k: api.append(1) or {"video_id": "x"}
+    try:
+        FB_new = {"gone": True}
+        _start()
+        LOG.append(("click", "post"))                    # Reel bạn tự đăng đã xuất hiện trên Page
+        th = threading.Thread(target=lambda: _call("s12", PAGE), daemon=True)
+        th.start()
+        for _ in range(500):
+            if bp.waiting_list():
+                break
+            threading.Event().wait(0.02)
+        FB.update(FB_new)
+        bp.answer_wait("s12", "next"); th.join(15)
+    finally:
+        pub.meta.reels_start = old
+    acted = [x for x in LOG if x[0] == "click" and x[1] in ("post", "next", "ai")]
+    assert acted == [("click", "post")], acted                      # tool không bấm gì thêm
+    assert not api                                                   # KHÔNG đăng lại qua API
+    ev = _events("s12")
+    assert "có thể bạn đã tự bấm Đăng trên Facebook" in ev and "không đăng lại qua API" in ev, ev
+
+
+def test_7c_ai_label_turned_on_before_post_missing_switch_blocks_post():
+    bt.delete(bt.SHARED)
+    _first("s14", PAGE)                                              # lần đầu -> có mẫu
+    assert bt.shared_usable() is not None
+    _go("s15", PAGE)
+    acts = [x for x in LOG if x[0] == "click"]
+    assert ("click", "ai") in acts and acts.index(("click", "ai")) < acts.index(("click", "post"))
+    _go("s16", PAGE, no_ai_switch=True)
+    assert ("click", "post") not in LOG and "nhãn AI" in _events("s16")
 
 
 def test_8_page_own_recorded_template_still_wins():
